@@ -61,7 +61,9 @@ def files(root, manifest):
     return result
 
 
-def base_image(stream, source, manifest, client, *, install=False):
+def base_image(stream, source, manifest, client, *, install=False, installer=None):
+    require(installer is None or (install and type(installer) is bytes and installer),
+            'unexpected installer input')
     image = launch.Initramfs(stream)
     image.system(client/'inputs', client/'runtime', arch='x86_64')
     image.add('usr/bin/setsid', stat.S_IFLNK | 0o777, b'busybox')
@@ -77,7 +79,8 @@ def base_image(stream, source, manifest, client, *, install=False):
         image.add(name, mode, data)
     if install:
         image.add('setup.py', 0o100600, (HERE/'repository_setup.py').read_bytes())
-        image.add('patchelf', 0o100700, Path('/usr/bin/patchelf').read_bytes())
+        # A non-Linux builder supplies the verified Linux binary as guest data.
+        image.add('patchelf', 0o100700, Path('/usr/bin/patchelf').read_bytes() if installer is None else installer)
     return stream.tell(), image.seen.copy()
 
 

@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,24 +49,14 @@ def inventory(files):
 
 
 @contextmanager
-def image(client, data, *, attempt=None, native=None):
-    """Build an anonymous image with either client inputs or private grading records."""
-    require(os.getuid() != 0 and os.access('/dev/kvm', os.R_OK | os.W_OK))
+def image(client, data, *, attempt=None, native=None, local=None):
+    """Build a private image with either client inputs or grading records."""
     require(type(data) is bytes and 0 < len(data) <= link.BUNDLE)
     grader = attempt is not None
-    args = matrix.boot.command(8192, 2, None, kvm=True)
-    kernel = next(pin for pin, name in map(str.split, (AMD64/'alpine.lock').read_text().splitlines())
-                  if name == 'vmlinuz-virt')
     files = sources(grader, native)
     manifest = inventory(files)
-    with tempfile.TemporaryDirectory() as tmp, os.fdopen(os.memfd_create('r69'), 'w+b') as stream:
-        folder = Path(tmp)
-        (folder/'kernel').write_bytes(matrix.launch.checked(client/'inputs/vmlinuz-virt', kernel))
-        os.fchmod(stream.fileno(), 0o600)
+    with calibration._system(client, files, manifest, local) as (args, folder, stream, _, seen):
         fd = stream.fileno()
-        args[args.index('initrd.cpio')] = f'/proc/self/fd/{fd}'
-        _, seen = matrix.base_image(stream, files, manifest, client, install=True)
-        require(not {'job', 'suite', 'privileged', 'control', 'trial', 'attempt'} & seen)
         tail = matrix.launch.Initramfs(stream)
         tail.seen = seen
         if native:
@@ -102,15 +91,32 @@ def _diagnose(raw, phase):
             print('R67 reached', flag.decode(), flush=True)
 
 
-def trial(client, payload, session, *, native=None, diagnose=False):
-    with image(client, payload, native=native) as (args, folder, fd, pin), os.fdopen(os.memfd_create('boot'), 'w+b') as log:
+@contextmanager
+def _boot_log(args, fd, local):
+    if local is not None:
+        from r67_r71.local_guest import boot_log
+        with boot_log(args, 1024*1024) as log:
+            yield log
+        return
+    with os.fdopen(os.memfd_create('boot'), 'w+b') as log:
         os.fchmod(log.fileno(), 0o600)
         args[args.index('stdio')] = f'file:/proc/self/fd/{log.fileno()}'
+
+        def finish():
+            log.seek(0)
+            return log.read(1024*1024+1)
+
+        yield (fd, log.fileno()), finish
+
+
+def trial(client, payload, session, *, native=None, diagnose=False, local=None):
+    with image(client, payload, native=native, local=local) as (args, folder, fd, pin), \
+            _boot_log(args, fd, local) as (passed, finish):
         args[args.index('file:receipt')] = 'stdio'
         deadline = time.monotonic()+10800
         with subprocess.Popen(args, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
-                              stderr=subprocess.DEVNULL, pass_fds=(fd, log.fileno()),
-                              env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}) as child:
+                              stderr=subprocess.DEVNULL, pass_fds=passed,
+                              env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'} if local is None else local.environment()) as child:
             try:
                 raw = trial_console.serve(child.stdout, child.stdin, session, deadline)
                 code = child.wait(timeout=max(0, min(60, deadline-time.monotonic())))
@@ -118,8 +124,7 @@ def trial(client, payload, session, *, native=None, diagnose=False):
                 if child.poll() is None:
                     child.kill()
                     child.wait()
-                log.seek(0)
-                output = log.read(1024*1024+1)
+                output = finish()
                 if diagnose:
                     _diagnose(output, 'trial')
         require(len(output) <= 1024*1024 and matrix.complete(matrix.summary(output, code)))
@@ -129,12 +134,12 @@ def trial(client, payload, session, *, native=None, diagnose=False):
         return result
 
 
-def grade(client, control, result, *, diagnose=False):
+def grade(client, control, result, *, diagnose=False, local=None):
     start = time.monotonic_ns()
     attempt = cases._encode({key: result[key] for key in ('changes', 'delivery')})
-    with image(client, control, attempt=attempt) as (args, folder, fd, _):
+    with image(client, control, attempt=attempt, local=local) as (args, folder, fd, _):
         args[args.index('file:receipt')] = 'null'
-        output, code = calibration._boot(args, folder, fd)
+        output, code = calibration._boot(args, folder, fd, local=local)
     if diagnose:
         _diagnose(output, 'grade')
     require(matrix.complete(matrix.summary(output, code)))

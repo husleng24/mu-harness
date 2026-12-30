@@ -1,4 +1,4 @@
-"""Temporary invented queues, fake hosted peers, genuine registration and public replay."""
+"""Invented queues and guest replies, genuine registration and public replay."""
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
@@ -70,6 +70,125 @@ class Screening(unittest.TestCase):
 
     def job(self, name='batch', limit=None):
         return self.runner.run(name, limit=limit, publish=self.publish)
+
+    @contextmanager
+    def worker(self, client, *, local):
+        self.assertEqual(client, self.home/'inputs')
+        self.assertIs(local, self)
+
+        def execute(kind, raw, session):
+            self.assertEqual((kind, session), ('calibrate', None))
+            packets, _ = self.exchange(None, None, [lambda: raw])
+            return packets[0]
+
+        yield execute
+
+    def local(self, name='batch', limit=None, **replace):
+        kwargs = dict(client=self.home/'inputs', local=self, commit='1'*40, platform_sha256='2'*64)
+        kwargs.update(replace)
+        with patch('r67_r71.calibration.worker', side_effect=self.worker):
+            return self.runner.run_local(name, limit=limit, **kwargs)
+
+    def test_local_calibration_to_public_replay_without_hosted_calls(self):
+        self.local('demo')
+        self.assertEqual(self.runner._demo(), '2'*64)
+        for count in (24, 6, 6):
+            self.assertEqual(self.local()['events'], {'eligible': count})
+        self.assertEqual(self.runner.status()['selected'], 36)
+        pins = cases_registration.prepare(self.private, self.queues)
+        record.register(self.root, pins, self.index.scope)
+        f = self.index.f
+        record.freeze(self.root, 'D', {'B': f.versions['B']}, f.now)
+        with self.assertRaisesRegex(ValueError, 'not authorized'):
+            self.local('cal-T01')
+        self.local('cal-D01')
+        with self.assertRaisesRegex(ValueError, 'repeated'):
+            self.local('cal-D01')
+        pin, files = self.runner.calibration_files('D01')
+        self.assertEqual(parse(files['cal-D01.json'])['commit'], '1'*40)
+        self.assertEqual(record.append(self.root, pin, files)['missing'][0], 'D01/B')
+        runs = {cases._read(p, 4096)['run'] for p in self.runner.jobs.glob('*/launch')}
+        self.assertEqual(len(runs), 5)
+        for run in runs:
+            self.assertRegex(run, r'^local-[0-9a-f]{64}$')
+        self.assertEqual(len(self.history), 38)
+        self.publish.assert_not_called()
+        self.confirm.assert_not_called()
+        self.transfer.assert_not_called()
+
+    def test_platform_or_executor_cannot_change_after_local_demo(self):
+        with self.assertRaises(ValueError):
+            self.local('demo', local=None)
+        self.local('demo')
+        for values in (dict(platform_sha256='3'*64), dict(commit='3'*40)):
+            with self.assertRaisesRegex(ValueError, 'platform'):
+                self.local(limit=1, **values)
+        with self.assertRaisesRegex(ValueError, 'platform'):
+            self.job(limit=1)
+        self.assertEqual(self.history, [self.demo])
+        self.publish.assert_not_called()
+
+    def test_hosted_demo_cannot_unlock_local_jobs(self):
+        self.job('demo')
+        with self.assertRaisesRegex(ValueError, 'platform'):
+            self.local(limit=1)
+        self.assertFalse(self.runner.pending.exists())
+        self.assertEqual(self.history, [self.demo])
+
+    def test_local_revocation_after_first_guest_stops_release(self):
+        self.local('demo')
+        def withdraw(row):
+            (self.home/'STOP').touch()
+            return row
+        self.change = withdraw
+        with self.assertRaisesRegex(ValueError, 'withdrawn'):
+            self.local(limit=2)
+        self.assertEqual(len(self.history), 2)
+        self.assertEqual(self.runner.status(), dict(pending=True, received=False))
+        self.assertFalse(list(self.checked.iterdir()))
+        with self.assertRaises(FileNotFoundError):
+            self.runner.reconcile()
+        self.confirm.assert_not_called()
+
+    def test_local_cleanup_failure_leaves_results_unconfirmed(self):
+        normal = self.worker
+        @contextmanager
+        def fail(*args, **kwargs):
+            with normal(*args, **kwargs) as execute:
+                yield execute
+            raise OSError('cleanup')
+        self.worker = fail
+        with self.assertRaisesRegex(OSError, 'cleanup'):
+            self.local('demo')
+        self.assertEqual(self.runner.status(), dict(pending=True, received=False))
+        with self.assertRaisesRegex(ValueError, 'pending'):
+            self.local('demo')
+        self.assertEqual(self.history, [self.demo])
+        self.transfer.assert_not_called()
+
+    def test_local_recovery_verifies_observed_bytes_without_reexecution(self):
+        self.local('demo')
+        original = api._store
+        def interrupt(path, value):
+            if path.name == 'closed':
+                raise OSError('interrupted')
+            original(path, value)
+        with patch.object(api, '_store', side_effect=interrupt), self.assertRaises(OSError):
+            self.local(limit=1)
+        self.assertEqual(self.runner.status(), dict(pending=True, received=True))
+        packet = self.runner.pending/'observed-0'
+        raw = packet.read_bytes()
+        row = parse(raw)
+        row['controls']['nop']['target_passed'] = 1
+        packet.unlink()
+        api._store(packet, row)
+        with self.assertRaisesRegex(ValueError, 'transcript'):
+            self.runner.reconcile()
+        packet.unlink()
+        api._store(packet, parse(raw))
+        self.assertEqual(self.runner.reconcile()['events'], {'eligible': 1})
+        self.assertEqual(len(self.history), 2)
+        self.confirm.assert_not_called()
 
     def test_demo_uses_only_pinned_synthetic_body(self):
         self.assertFalse(self.runner.status()['synthetic'])

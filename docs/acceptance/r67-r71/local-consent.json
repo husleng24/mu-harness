@@ -1,0 +1,17 @@
+{
+  "round": "R67-R71",
+  "decision": "授权本地QEMU",
+  "observed_utc": "2026-12-30T00:49:28Z",
+  "extends": "7e3735ce4b216718676274d7db152164a26dfa1ffce63f2d141f350ffb7b3117",
+  "platform": "local macOS arm64, disposable disconnected Linux x86_64 guests via QEMU TCG",
+  "scope": [
+    "download verified public tools and dependencies to a private, round-specific temporary directory only",
+    "no system service installation or large corpus images",
+    "clear temporary tools and images when finished",
+    "freeze one platform before the first trial and keep it across all positions",
+    "private material, approvals and the ledger remain on the Mac"
+  ],
+  "max_added_disk_bytes": 4294967296,
+  "total_cny": 100,
+  "other_terms": "unchanged"
+}

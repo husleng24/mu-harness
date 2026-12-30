@@ -6,7 +6,7 @@
 |---|---|---|---|
 | R67 | PASS（客机） | [fbc52ed 联调回执](evidence/R67.json) | [独立复现](../../check-supervisor.md#复现控制) |
 | R68 | PASS（离线） | aa4ac55，[回执](evidence/R68.json) | [按说明复算](../../r68-trace.md)，正式试次仍逐项检查 |
-| R69 | WAITING | 0/20，[连接回执](evidence/attachment.json) | [安全恢复](#当前恢复位置)。需先接通并校准，未冻结 B |
+| R69 | WAITING | 0/20，[连接回执](evidence/attachment.json) | [安全恢复](#当前恢复位置)。需完成本地预筛和校准，未冻结 B |
 | R70 | WAITING | 0/16 | 待 D 证据选择唯一变化因素，冻结 C 后开放 V |
 | R71 | WAITING | 0/24，[三端合成控制](#三端合成控制) | 待 V 判定、冻结 F 与三端条件后开放 T |
 
@@ -21,7 +21,11 @@ python3 -IBS benchmarks/r67_r71/desktop.py status
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
-下一项受阻于 Mac 与临时端点的 HTTPS 握手。原路由恢复并另行核对后才执行 `python3 -IBS benchmarks/r67_r71/desktop.py demo`。这一步会在已获准的临时分支启动一次合成作业。后续按[桌面操作顺序](../../r67-r71-service.md#r69-单步操作)逐次复核。不能把历史通过、独立客机内的合成题或未附着的作业当成传输通过。未获准使用本地 QEMU，未安装或启动。若更换平台，须在首试前核准条件，重做相应实测并统一全轮条件。受限执行不得退回宿主。
+用户追加了[本地 QEMU 授权](local-consent.json)，从本机离线校准继续。历史托管作业只证明此前控制。停止连接临时端点，不更改远端。专用目录及校验和见[本地复现](../../r67-local.md)。加入本机部署后，当前源码与旧托管模板不再相同，旧托管发布预检必须拒绝。平台改变前，未发出任何付费请求。当前先核对缓存。
+
+```sh
+python3 -IBS benchmarks/r67_r71/local_inputs.py "$HOME/.mu-r67-private/qemu/linux"
+```
 
 ## 历史起点
 
@@ -152,3 +156,11 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 - 核对冻结的 μ 二进制和配置、原生客户端版本及其来源、授权内容、协议正负观察、对应端点最近一次已核销观察与当次末回复。实测失败或外部中断也要逐笔计量。跨时窗、错协议和不明费用均不得作为完成结果。
 - 先在旧逻辑上复现拒绝测试失败，随后修正代码与合成数据。模拟全轮的夹具明确加入各端所需的协议观察及费用。真实约束仍要求核对独立账本与原始证据。合成样本的正负结论、额度与实测报告完全分开。
 - 使用上一节同一套联合命令，在 a91e153 对应的源码上[复测 366/366](evidence/identity-replay.log)。仅桌面验收代码和用例发生变化。干净导出与主工作树均返回 WAITING、退出 1，与入库摘要逐字段一致。临时分支最新仍是 b1bcc1f，19 个作业全部终止，未发起新作业。无在途、预留、付费请求或未决效果。下一条安全命令仍为 `python3 -IBS benchmarks/r67_r71/desktop.py status`。
+
+## 切换到本机断网客机
+
+2026-12-30 在 6e5d0e8 上恢复。Mac arm64 上的临时 QEMU 由已校验的瓶装软件包精简，未安装系统服务。188 个锁定的公开输入已核对。[首次启动](evidence/tcg-smoke.log)用了同一份合成输入。空补丁目标 0/1，参考补丁目标 1/1，旧测均 1/1，客机已关机，镜像已清除。这次控制未登记为题库预筛或正式校准。联合复测 54 项通过。链接器仍有重复静态库警告。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_local_inputs r67_r71.test_local_guest clients.test_runner_inputs r67_r71.test_screening_runner r67_r71.test_calibration r67_r71.test_trial_runner r67_r71.test_desktop -q)
+```

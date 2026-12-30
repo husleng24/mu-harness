@@ -147,19 +147,25 @@ def main(client, native=None):
     control = fixture()
     with calibration.worker(client, diagnose=True) as worker:
         calibration.synthetic(worker, control)
+    exercise(client, control, native)
+
+
+def exercise(client, control, native=None, *, local=None):
+    """Use an already calibrated synthetic input for a client and a fresh grading guest."""
     body = payload(control)
     session = NativeControl(body, native) if native else Control(body)
-    result = trial_runner.trial(client, body, session, native=native, diagnose=True)
+    result = trial_runner.trial(client, body, session, native=native, diagnose=True, local=local)
     require(result['launch'] == session.launch and result['exit'] == 0
             and session.step == (4 if native else 5) and session.votes == 3
             and session.exported and session.exported == result['delivery']['patch_sha256'])
-    judged = trial_runner.grade(client, control, result, diagnose=True)
+    judged = trial_runner.grade(client, control, result, diagnose=True, local=local)
     require(judged['grade']['target_passed'] == judged['grade']['preserved_passed'] == 1
             and judged['review_complete'] and judged['changes'][0]['effective'] is True)
     version = {k: session.launch[k] for k in ('binary_sha256', 'product_sha256', 'manifest_sha256', 'config')}
     if native:
         version['version'] = session.launch['version']
     print('R67 synthetic trial PASS', cases._encode(version).decode(), flush=True)
+    return version
 
 
 if __name__ == '__main__':

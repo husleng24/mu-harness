@@ -1,6 +1,6 @@
-"""Boot one offline KVM guest per authenticated calibration bundle."""
+"""Boot one disconnected Linux guest per authenticated calibration bundle."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import json
 import os
@@ -54,11 +54,11 @@ def _receipt(raw, status, key):
     return matrix.canonical(dict(row, cleanup=True))
 
 
-def _boot(args, folder, fd):
+def _boot(args, folder, fd, *, local=None):
     deadline = time.monotonic()+900
     with subprocess.Popen(args, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, pass_fds=(fd,),
-                          env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}) as child:
+                          stderr=subprocess.STDOUT, pass_fds=(fd,) if local is None else (),
+                          env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'} if local is None else local.environment()) as child:
         try:
             output = bytearray()
             while True:
@@ -88,22 +88,38 @@ def _diagnose(raw, status):
 
 
 @contextmanager
-def worker(client, *, diagnose=False):
-    """Verify the kernel and construct the read-only system prefix once per runner."""
-    _require(os.getuid() != 0 and os.access('/dev/kvm', os.R_OK | os.W_OK))
-    args = matrix.boot.command(8192, 2, None, kvm=True)
-    args[args.index('file:receipt')] = 'null'
+def _system(client, source, manifest, local):
+    """Assemble the same verified kernel and system for every role and accelerator."""
     kernel = next(pin for pin, name in map(str.split, (AMD64/'alpine.lock').read_text().splitlines())
                   if name == 'vmlinuz-virt')
+    with ExitStack() as stack:
+        options = {}
+        if local is None:
+            _require(os.getuid() != 0 and os.access('/dev/kvm', os.R_OK | os.W_OK))
+            args = matrix.boot.command(8192, 2, None, kvm=True)
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            (folder/'kernel').write_bytes(matrix.launch.checked(client/'inputs/vmlinuz-virt', kernel))
+            stream = stack.enter_context(os.fdopen(os.memfd_create('r67'), 'w+b'))
+            os.fchmod(stream.fileno(), 0o600)
+            args[args.index('initrd.cpio')] = f'/proc/self/fd/{stream.fileno()}'
+        else:
+            from r67_r71.local_guest import Local
+            _require(type(local) is Local)
+            data = matrix.launch.checked(client/'inputs/vmlinuz-virt', kernel)
+            args, folder, stream, options['installer'] = stack.enter_context(local.image(matrix.boot, data, client))
+        offset, seen = matrix.base_image(stream, source, manifest, client, install=True, **options)
+        _require(not {'job', 'suite', 'privileged', 'control', 'trial', 'attempt'} & seen)
+        yield args, folder, stream, offset, seen
+
+
+@contextmanager
+def worker(client, *, diagnose=False, local=None):
+    """Verify the kernel and construct the read-only system prefix once per runner."""
     source = {name: (0o100644, (ROOT/name).read_bytes()) for name in SOURCES}
     manifest = {name: [mode, len(data), matrix.launch.digest(data)] for name, (mode, data) in source.items()}
-    with tempfile.TemporaryDirectory() as tmp, os.fdopen(os.memfd_create('r67'), 'w+b') as stream:
-        folder = Path(tmp)
-        (folder/'kernel').write_bytes(matrix.launch.checked(client/'inputs/vmlinuz-virt', kernel))
-        os.fchmod(stream.fileno(), 0o600)
-        args[args.index('initrd.cpio')] = f'/proc/self/fd/{stream.fileno()}'
-        offset, seen = matrix.base_image(stream, source, manifest, client, install=True)
-        _require(not {'job', 'suite', 'privileged', 'control'} & seen)
+    with _system(client, source, manifest, local) as (args, folder, stream, offset, seen):
+        args[args.index('file:receipt')] = 'null'
+        options = {} if local is None else {'local': local}
 
         def run(kind, bundle, session):
             _require(kind == 'calibrate' and type(bundle) is bytes and 0 < len(bundle) <= guest.assets.PAYLOAD_LIMIT)
@@ -116,7 +132,7 @@ def worker(client, *, diagnose=False):
                 tail.add('control', 0o100600, bundle)
                 tail.finish()
                 stream.flush()
-                raw, status = _boot(args, folder, stream.fileno())
+                raw, status = _boot(args, folder, stream.fileno(), **options)
             finally:
                 stream.seek(offset)
                 stream.truncate()

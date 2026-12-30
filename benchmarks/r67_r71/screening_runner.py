@@ -1,9 +1,11 @@
 """One independently authorized Mac calibration job. No account, model or implicit publisher."""
 from collections import Counter
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import time
 
 from verify_goal import canonical, integer, object_digest, parse, sha
@@ -39,33 +41,62 @@ def _checked(path, digest, limit=cases.POOL_LIMIT):
     return raw
 
 
+def _local_rows(folder, intent, launch, result):
+    """Only the controller that observed worker teardown writes received."""
+    platform = intent['platform']
+    _require(set(platform) == {'commit', 'platform_sha256'} and _hash(platform['platform_sha256'])
+             and platform['commit'] == launch['commit'] and _hash(intent['nonce'])
+             and launch['run'] == 'local-'+_digest(intent)
+             and set(result) == {'launch_sha256', 'receipts_sha256', 'ended_ms'}
+             and result['launch_sha256'] == _digest(launch)
+             and len(result['receipts_sha256']) == len(intent['items']), 'unmatched local launch')
+    rows = []
+    for i, digest in enumerate(result['receipts_sha256']):
+        packet = _read_bytes(folder/f'observed-{i}', 4096)
+        row = parse(packet)
+        _require(packet == _encode(row) and sha(packet) == digest, 'unmatched local transcript')
+        rows.append(row)
+    return rows
+
+
 def _job(folder, *, confirm=False):
     """Recover only received bytes. Never launch or resend when auditing a job."""
     _directory(folder)
     intent, launch, result = [_read(folder/name, cases.SEAL_LIMIT)
                               for name in ('intent', 'launch', 'received')]
-    items, proof, rows = intent['items'], result['proof'], result['rows']
+    items, platform = intent['items'], intent.get('platform')
     run = launch['run']
-    _require(re.fullmatch('[1-9][0-9]{0,19}', run) and re.fullmatch('[0-9a-f]{40}', launch['commit'])
-             and launch['intent_sha256'] == _digest(intent) and 1 <= len(items) == len(rows) <= 36
+    _require(re.fullmatch('[0-9a-f]{40}', launch['commit'])
+             and launch['intent_sha256'] == _digest(intent) and 1 <= len(items) <= 36
              and (intent['name'] == 'batch' or len(items) == 1)
-             and all(_hash(i['key']) for i in items) and len({i['key'] for i in items}) == len(items)
-             and proof['run'] == run and proof['tls'] == 'TLSv1.3' and integer(proof['exchanges'], 1)
-             and all(_hash(proof[k]) for k in ('client_sha256', 'server_sha256', 'transcript_sha256'))
-             and proof['client_sha256'] != proof['server_sha256'], 'unmatched calibration transcript')
+             and all(_hash(i['key']) for i in items) and len({i['key'] for i in items}) == len(items),
+             'unmatched calibration launch')
+    start = integer(intent['started_ms'], 1)
+    if platform is None:
+        end = None
+        proof, rows = result['proof'], result['rows']
+        _require(re.fullmatch('[1-9][0-9]{0,19}', run) and len(rows) == len(items)
+                 and proof['run'] == run and proof['tls'] == 'TLSv1.3' and integer(proof['exchanges'], 1)
+                 and all(_hash(proof[k]) for k in ('client_sha256', 'server_sha256', 'transcript_sha256'))
+                 and proof['client_sha256'] != proof['server_sha256'], 'unmatched calibration transcript')
+    else:
+        rows = _local_rows(folder, intent, launch, result)
+        end = integer(result['ended_ms'], start)
     events = [cases_screen._outcome(row, item['key'], item['pins'])
               for item, row in zip(items, rows, strict=True)]
     closure = folder/'closed'
     stamp = _digest([launch, result])
     if confirm and not os.path.lexists(closure):
-        _require(hosted.confirm(run, launch['commit'], proof) is None, 'unconfirmed cleanup')
-        _store(closure, dict(evidence_sha256=stamp, ended_ms=_now()))
+        if platform is None:
+            _require(hosted.confirm(run, launch['commit'], proof) is None, 'unconfirmed cleanup')
+            end = _now()
+        _store(closure, dict(evidence_sha256=stamp, ended_ms=end))
     completed = _read(closure, cases.SEAL_LIMIT)
-    _require(completed['evidence_sha256'] == stamp, 'closed job drift')
-    start = integer(intent['started_ms'], 1)
+    _require(completed['evidence_sha256'] == stamp
+             and (platform is None or completed['ended_ms'] == end), 'closed job drift')
     proof = dict(run=run, commit=launch['commit'], started_ms=start, closure_sha256=_digest(completed),
                  ended_ms=integer(completed['ended_ms'], start), confirmed=True)
-    return intent['name'], rows, events, proof
+    return intent['name'], rows, events, proof, platform
 
 
 class Runner:
@@ -79,19 +110,27 @@ class Runner:
         self.pending = self.jobs/'pending'
         self.checked = self.base/'prechecked'
 
-    def _demo(self):
-        name, rows, events, _ = _job(self.jobs/'demo')
+    def _demo_platform(self):
+        name, rows, events, _, platform = _job(self.jobs/'demo')
         raw = _checked(self.base/'synthetic.blob', SYNTHETIC, link.BUNDLE)
         _require(name == 'demo' and events == ['eligible'] and rows[0]['bundle_sha256'] == SYNTHETIC
                  and _encode(rows[0]['pins']) == _encode(cases_demo.checked(raw)),
                  'missing successful synthetic control')
+        return platform
+
+    def _demo(self):
+        """Return the verified deployment digest for local runs, None for hosted runs."""
+        platform = self._demo_platform()
+        return platform and platform['platform_sha256']
 
     def _history(self):
-        """Every prior outcome, including a negative, needs its own confirmed hosted job."""
+        """Every prior outcome, including a negative, needs its own confirmed job."""
+        expected = self._demo_platform()
         verified = {}
         for folder in self.jobs.glob('batch-*'):
-            name, rows, _, proof = _job(folder)
-            _require(name == 'batch' and folder.name == 'batch-'+proof['run'], 'wrong batch receipt')
+            name, rows, _, proof, platform = _job(folder)
+            _require(name == 'batch' and folder.name == 'batch-'+proof['run'] and platform == expected,
+                     'wrong batch receipt')
             for row in rows:
                 key = row['bundle_sha256']
                 _require(key not in verified, 'repeated candidate')
@@ -139,8 +178,6 @@ class Runner:
         return chosen
 
     def _prepare(self, name, limit):
-        if name != 'demo':
-            self._demo()
         if name != 'batch':
             _require(limit is None and (name == 'demo' or name in {'cal-'+s for s in cases.levels()})
                      and not os.path.lexists(self.jobs/name), 'unknown or repeated calibration')
@@ -174,25 +211,67 @@ class Runner:
                  and verify_plan.SERVICE_START <= _now() < verify_plan.SERVICE_END
                  and verify._audit(self.root).m['revoked_ms'] is None, 'expired or withdrawn consent')
 
-    def run(self, name, *, publish, limit=None):
-        """Start exactly one demo, batch or cal-<slot> job after external approval.
-
-        An interruption leaves a persistent pending directory. Never retry a
-        dispatch, including one that stopped before a hosted run ID was returned.
-        """
+    @contextmanager
+    def _start(self, name, limit, platform):
         _directory(self.base.parent)
         _directory(self.base)
         with record._locked(self.base):
             for folder in (self.jobs.parent, self.jobs):
                 folder.mkdir(mode=0o700, exist_ok=True)
                 _directory(folder)
-            _require(callable(publish) and not os.path.lexists(self.pending), 'pending calibration')
+            _require(not os.path.lexists(self.pending), 'pending calibration')
             self._consent()
+            if name != 'demo':
+                _require(self._demo_platform() == platform, 'changed calibration platform')
             items = self._prepare(name, limit)
             self._consent()
             intent = dict(name=name, items=items, started_ms=_now())
+            if platform is not None:
+                intent.update(platform=platform, nonce=secrets.token_hex(32))
             self.pending.mkdir(mode=0o700)
             _store(self.pending/'intent', intent)
+            yield intent
+
+    def run_local(self, name, *, client, local, commit, platform_sha256, limit=None):
+        """Use the explicitly approved local guest, with no network or fallback.
+
+        The caller checks the executable snapshot and scope before dispatch.
+        Keep partial batches for inspection but never infer cleanup from a
+        receipt alone. Only normal worker exit allows later reconciliation.
+        """
+        from . import calibration
+        _require(local is not None and re.fullmatch('[0-9a-f]{40}', commit)
+                 and _hash(platform_sha256), 'expected local calibration platform')
+        platform = dict(commit=commit, platform_sha256=platform_sha256)
+        with self._start(name, limit, platform) as intent:
+            digest = _digest(intent)
+            launch = dict(run='local-'+digest, commit=commit, intent_sha256=digest)
+            _store(self.pending/'launch', launch)
+            receipts = []
+            with calibration.worker(client, local=local) as execute:
+                for i, item in enumerate(intent['items']):
+                    raw = self._reader(name, item['key'])
+                    self._consent()
+                    packet = execute('calibrate', raw, None)
+                    _require(type(packet) is bytes and 0 < len(packet) <= 4096, 'invalid guest response')
+                    row = parse(packet)
+                    _require(packet == _encode(row), 'noncanonical guest response')
+                    _store(self.pending/f'observed-{i}', row)
+                    cases_screen._outcome(row, item['key'], item['pins'])
+                    receipts.append(sha(packet))
+            _store(self.pending/'received', dict(launch_sha256=_digest(launch), receipts_sha256=receipts,
+                                                 ended_ms=_now()))
+            return self._finish()
+
+    def run(self, name, *, publish, limit=None):
+        """Start exactly one demo, batch or cal-<slot> job after external approval.
+
+        An interruption leaves a persistent pending directory. Never retry a
+        dispatch, including one that stopped before a hosted run ID was returned.
+        """
+        _require(callable(publish), 'expected publisher')
+        with self._start(name, limit, None) as intent:
+            items = intent['items']
             def approved(pin, count):
                 self._consent()
                 return publish(pin, count)
@@ -240,7 +319,9 @@ class Runner:
             return dict(archived=run, released=0)
 
     def _finish(self):
-        name, rows, events, proof = _job(self.pending, confirm=True)
+        name, rows, events, proof, platform = _job(self.pending, confirm=True)
+        if name != 'demo':
+            _require(self._demo_platform() == platform, 'changed calibration platform')
         if name == 'batch':
             self.checked.mkdir(mode=0o700, exist_ok=True)
             _directory(self.checked)
@@ -268,10 +349,11 @@ class Runner:
     def calibration_files(self, slot):
         """Return the next formal (pin, files) for separate review and record.append."""
         _require(slot in cases.levels() and not os.path.lexists(self.pending), 'unavailable calibration')
-        self._demo()
+        expected = self._demo_platform()
         verify.next_calibration(self.root, slot)
-        name, rows, events, proof = _job(self.jobs/('cal-'+slot))
-        _require(name == 'cal-'+slot and events == ['eligible'], 'wrong formal control')
+        name, rows, events, proof, platform = _job(self.jobs/('cal-'+slot))
+        _require(name == 'cal-'+slot and events == ['eligible'] and platform == expected,
+                 'wrong formal control')
         receipt = _encode(rows[0])
         row, log, pin = registration.calibration_record(
             self.root, self.vault, self.base, slot, receipt, dict(proof, receipt_sha256=sha(receipt)))

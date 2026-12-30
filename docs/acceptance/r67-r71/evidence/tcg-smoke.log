@@ -1,0 +1,12 @@
+2026-12-30 00:52–00:53 UTC, macOS arm64 27.3, Linux x86_64 TCG, no NIC
+QEMU 11.2.0 e82236300183a6eaba180b30dfea07b05e68647bd9820e783679089a497eb4a5
+archives 188 bytes 374399841 cache_sha256 feb2dd79991e3aab3f589a8faba4d7de5c26e3c5cfdfd6e72f16eae253553625
+installer_sha256 db7d1d1be4a257c75a5bae14e68c2bc825a3be3d2bc13a405436bc56272cfc37
+synthetic.blob 49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca
+calibration.synthetic(worker, raw) in calibration.worker(client, local=local, diagnose=True)
+R67 synthetic guest boot setup controls cleanup
+R67 synthetic calibration PASS nop=0/1,1/1 oracle=1/1,1/1 cleanup=1
+removed True
+elapsed 67.97s (including preparation)
+disk simultaneous tool 25 MiB, linux 368 MiB, run 440 MiB
+model requests 0, task preflight receipts 0
