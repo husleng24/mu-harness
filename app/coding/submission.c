@@ -87,9 +87,14 @@ done:
     return h.oversized ? "Handoff exceeds 98304 bytes. Stop and inspect the saved Run. No inference sent." : error;
 }
 
-static int check_tool(mu_bytes_t name)
+static mu_store_effect_t native_effect(mu_bytes_t name)
 {
-    return mu_local_observed(name) == MU_LOCAL_PROCESS;
+    return mu_local_observed(name) == MU_LOCAL_EDIT ? MU_STORE_EDIT : MU_STORE_EFFECT;
+}
+
+static mu_store_effect_t supervised_effect(mu_bytes_t name)
+{
+    return mu_local_observed(name) == MU_LOCAL_PROCESS ? MU_STORE_CHECK : native_effect(name);
 }
 
 static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
@@ -297,8 +302,10 @@ static const char *begin(mu_submission_t *s)
     if (stopped(s)) return "Submission cancelled before dispatch";
 #ifdef MU_WITH_STORE
     if (s->selection.directory) {
+        const mu_task_options_t *options = &s->selection.task;
         if (mu_store_start_task(s->store, s->selection.parent, s->selection.task.text,
-                                mu_local_is_reader, s->selection.task.check_fd ? check_tool : NULL,
+                                mu_local_is_reader, options->runtime ? NULL :
+                                options->check_fd ? supervised_effect : native_effect,
                                 &s->journal, &r->run)) return store_error;
         r->journal = s->config.host.journal = &s->journal;
     }

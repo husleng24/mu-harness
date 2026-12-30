@@ -22,7 +22,7 @@ int mu_files_read(mu_files_t *files, const mu_request_t *request, const mu_cance
  * with an error. An observed absence never supplies file content. */
 void mu_files_finish_read(mu_files_t *files, mu_action_status_t status);
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                     const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes);
+                     const mu_cancel_t *cancel, mu_tool_output_t *out, const mu_local_scope_t *scope);
 int mu_discovery_validate(mu_local_operation_t op, const mu_action_t *action);
 int mu_discovery_execute(mu_env_t *env, mu_local_operation_t op, const mu_request_t *request,
     const mu_cancel_t *cancel, char output[MU_LOCAL_OUTPUT_CAP], mu_tool_output_t *out);

@@ -26,15 +26,22 @@ int mu_store_create_disposable(const char *directory, const char *workspace,
  * success or manual review. Ordinary owners reject such claims.
  * Discard the receipt and its owner on failure. */
 int mu_store_fund(mu_store_t *store, size_t parent, size_t extra, mu_receipt_t *receipt);
-/** Start as in mu_store_start_classified with both tool classifiers fixed
- * for this run. Both follow its purity, lifetime and exact-name contract.
- * A non-NULL is_check requires a funded, non-disposable owner. Return 1
- * only for effectful tools routed to the trusted isolated supervisor.
- * Classification alone cannot settle an effect. The trusted adapter must
- * supply checked_request before OBSERVED and only exact publication records
- * operation=checked. Neither classifier is restored on handoff. */
+/** Which evidence a trusted adapter can supply for a failed action. */
+typedef enum {
+    MU_STORE_EFFECT, /**< Ordinary effect, including any unrecognized tool. */
+    MU_STORE_CHECK,  /**< Only a check routed to the trusted isolated supervisor. */
+    MU_STORE_EDIT    /**< Only the native exact edit operation. */
+} mu_store_effect_t;
+
+/** Start as in mu_store_start_classified. Both classifiers follow its purity,
+ * lifetime and exact-name contract. A non-NULL classify requires a funded,
+ * non-disposable owner. Classification alone cannot settle an effect.
+ * The trusted adapter must supply the matching checked_request or
+ * conflict_request before OBSERVED. Only exact publication records
+ * operation=checked or operation=conflict. Neither grant survives handoff. */
 int mu_store_start_task(mu_store_t *store, size_t parent, const char *goal,
-    int (*is_reader)(mu_bytes_t), int (*is_check)(mu_bytes_t), mu_host_journal_t *journal, size_t *run);
+    int (*is_reader)(mu_bytes_t), mu_store_effect_t (*classify)(mu_bytes_t),
+    mu_host_journal_t *journal, size_t *run);
 /** Inspect a nonempty CLI lineage without funding or writing it. Caller
  * holds a checked workspace lock. No retained pointers. Returns zero on
  * success, including legacy journals with no receipt (known=0). */
