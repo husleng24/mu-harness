@@ -38,3 +38,5 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```sh
 python3 -IBS benchmarks/r67_r71/positions.py docs/acceptance/r67-r71
 ```
+
+[最新的验收入口复核](progress.md#在-a9ee65f-之后复核候选与盲测入口)增加了候选构建、正式 μ 启动摘要和三端双轮回执校验。μ 在登记前的一轮断网合成控制中完成修复及独立重建，拒绝动作未执行，预算限制为一次请求时没有第二次派发。上述预检未计入 R71 的冻结后控制或三端成绩。

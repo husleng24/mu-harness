@@ -198,6 +198,17 @@ def version_id(version, arm):
     return object_digest(version)
 
 
+def candidate_pair(baseline, candidate):
+    """This local contrast changes compiled μ. Neither launch may reuse the other build."""
+    require(baseline['commit'] != candidate['commit']
+            and baseline['source_sha256'] != candidate['source_sha256']
+            and baseline['executor_sha256'] != candidate['executor_sha256']
+            and baseline['config_sha256'] == candidate['config_sha256']
+            and len({v[key] for v in (baseline, candidate)
+                     for key in ('product_sha256', 'binary_sha256')}) == 4,
+            'not a distinct local production candidate')
+
+
 def freeze(m, revision, stage, prefix, at, arms, selected):
     """Each phase is bound to the prior phase and the exact closed evidence prefix."""
     require(stage in ARMS and revision['stage'] == stage
@@ -216,8 +227,11 @@ def freeze(m, revision, stage, prefix, at, arms, selected):
         arms[arm] = identity
     if stage == 'V':
         prediction = revision['prediction']
-        require(arms['C']['source_sha256'] != arms['B']['source_sha256']
-                or arms['C']['config_sha256'] != arms['B']['config_sha256'], 'empty candidate')
+        if 'local' in m['policy']:
+            candidate_pair(arms['B'], arms['C'])
+        else:
+            require(arms['C']['source_sha256'] != arms['B']['source_sha256']
+                    or arms['C']['config_sha256'] != arms['B']['config_sha256'], 'empty candidate')
         require(prediction['metric'] in ('changed', 'effective', 'retested', 'delivered', 'requests',
                                          'elapsed_ms', 'checks', 'actions')
                 and prediction['direction'] in ('increase', 'decrease'), 'unregistered prediction')

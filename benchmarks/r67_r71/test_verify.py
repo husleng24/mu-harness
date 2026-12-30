@@ -69,6 +69,21 @@ class Fixture:
         (self.evidence / name).write_bytes(raw)
         return sha(raw)
 
+    def local(self):
+        from .test_record import local_scope
+        from .verify_plan import LOCAL_GRANT
+        local = dict(commit='c'*40, platform_sha256='a'*64, grant_sha256=LOCAL_GRANT)
+        grant = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
+        (self.root/'local-consent.json').write_bytes(grant.read_bytes())
+        scope = local_scope(self.root, local, self.versions['B'], self.m['policy'])
+        self.m['policy'].update(local=local, scope_sha256=digest(scope))
+        self.write('local-scope.json', scope)
+        self.m['plan_sha256'] = plan_digest(self.m)
+        auth = parse((self.evidence/'authorization.json').read_bytes())
+        auth.update(plan_sha256=self.m['plan_sha256'])
+        self.m['authorization_sha256'] = self.write('authorization.json', auth)
+        self.save()
+
     def save(self):
         (self.root / 'manifest.json').write_text(canonical(self.m))
         (self.root / 'results.jsonl').write_text(''.join(canonical(p)+'\n' for p in self.pins))
@@ -147,7 +162,10 @@ class Fixture:
             row.update(factors=1, hypothesis_sha256=digest('why'), baseline_sha256=digest(self.versions['B']),
                        candidate_sha256=digest(self.versions['C']), permission_regression=False,
                        old_regression=False)
+            if 'local' in self.m['policy'] and hasattr(self, 'build'):
+                row.update(commit=self.versions['C']['commit'], build_sha256=self.write('R70-build.json', self.build))
         elif name.startswith('R71-'):
+            from .test_phase_controls import control_log
             arm = name.split('-')[1]
             protocol = 'responses' if arm == 'Codex' else 'chat'
             event = self.probe(protocol)
@@ -157,6 +175,7 @@ class Fixture:
                                      reply_sha256=event['reply_sha256'], account=SERVICE['account'],
                                      model=SERVICE['model'], effort=SERVICE['effort']),
                        version_sha256=digest(self.versions['F' if arm == 'mu' else arm]))
+            row.update(plan_sha256=self.m['plan_sha256'], log_sha256=self.write(name+'.log', control_log(self, row)))
             if name == 'R71-mu':
                 self.cost(row, 1)
         elif name == 'final':
@@ -243,6 +262,15 @@ class Fixture:
             if ok:
                 row['retest']['observation_sha256'] = analyze(trace)['commands'][0]['output_sha256']
             channel = digest(identity+'channel')
+            if 'local' in self.m['policy']:
+                version = self.versions[arm]
+                config = dict(entry='mu run', model='deepseek-flash', effort='high', requests=70,
+                              max_tokens=10, timeout_ms=120000, store=True, check_fd=True, collector=True)
+                row['launch_sha256'] = cases._digest(dict(case_sha256=row['case_sha256'], input_sha256=before,
+                    deps_sha256=case['deps_sha256'], prompt_sha256=trace['prompt_sha256'], config=config,
+                    binary_sha256=version['binary_sha256'], product_sha256=version['product_sha256'],
+                    manifest_sha256=version['source_sha256'], workspace_sha256=row['workspace_sha256'],
+                    channel_sha256=channel))
             row.update(collector=True, store=True, check_fd=True, channel_sha256=channel,
                 product_sha256=self.versions[arm]['product_sha256'],
                 trace_sha256=self.write(identity + '-trace.json', trace),
@@ -440,21 +468,54 @@ class Verification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'regular'):
             verify(f.root)
 
-    def test_local_calibration_cannot_reuse_a_closed_job(self):
-        from .test_record import local_scope
-        from .verify_evidence import CALIBRATION_PROOFS, local_calibration_log
-        from .verify_plan import LOCAL_GRANT
+    def local_round(self):
         f = self.setup_round()
-        local = dict(commit='c'*40, platform_sha256='a'*64, grant_sha256=LOCAL_GRANT)
-        grant = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
-        (f.root/'local-consent.json').write_bytes(grant.read_bytes())
-        scope = local_scope(f.root, local, f.versions['B'], f.m['policy'])
-        f.m['policy'].update(local=local, scope_sha256=digest(scope))
-        f.write('local-scope.json', scope)
-        f.m['plan_sha256'] = plan_digest(f.m)
-        auth = parse((f.evidence/'authorization.json').read_bytes())
-        auth.update(plan_sha256=f.m['plan_sha256'])
-        f.m['authorization_sha256'] = f.write('authorization.json', auth)
+        f.local()
+        return f
+
+    def test_local_launch_must_match_the_actual_study_build_and_prompt(self):
+        f = self.local_round()
+        f.advance('cal-D02')
+        self.assertEqual(verify(f.root)['missing'][0], 'cal-D02')
+        f.change('D01-B-1', lambda row: row.update(launch_sha256=digest('other launch')))
+        with self.assertRaisesRegex(ValueError, 'launch'):
+            verify(f.root)
+
+    def test_synthetic_control_cannot_be_an_empty_object(self):
+        f = self.setup_round()
+        f.advance('R71-Pi')
+        f.change('R71-mu', lambda row: row.update(log_sha256=f.write('R71-mu.log', {})))
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_local_candidate_measurement_precedes_validation(self):
+        from .test_local_candidate import sample
+        f = self.local_round()
+        with sample(f) as f.build:
+            f.advance('R71-mu')
+            self.assertEqual(verify(f.root)['summary']['selected'], 'C')
+            f.build['rebuilt']['binary_sha256'] = f.versions['B']['binary_sha256']
+            f.change('R70', lambda row: row.update(build_sha256=f.write('R70-build.json', f.build)))
+            with self.assertRaisesRegex(ValueError, 'candidate build'):
+                verify(f.root)
+
+    def test_unmeasured_candidate_cannot_close_the_local_review(self):
+        f = self.local_round()
+        f.advance('V')
+        with self.assertRaises(ValueError):
+            verify(f.root)
+
+    def test_local_candidate_and_controls_bind_all_sixty_synthetic_positions(self):
+        from .test_local_candidate import sample
+        f = self.local_round()
+        with sample(f) as f.build:
+            result = f.finish()
+            self.assertEqual(result['summary']['valid'], 60)
+            self.assertEqual(result['summary']['selected'], 'C')
+
+    def test_local_calibration_cannot_reuse_a_closed_job(self):
+        from .verify_evidence import CALIBRATION_PROOFS, local_calibration_log
+        f = self.local_round()
         f.advance('D02/B')
         self.assertEqual(verify(f.root)['missing'][0], 'D02/B')
         first, second = [parse((f.evidence/('cal-'+slot+'.json')).read_bytes()) for slot in ('D01','D02')]

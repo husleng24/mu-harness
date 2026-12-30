@@ -519,3 +519,65 @@ PY
 当前已核来源中没有尚可派发的 L4 输入。技术预筛合格 30/36，其中 L4 只有 2/8。前 64 次预筛均有闭合回执。没有正式计划、账户访问、费用预留、在途客机或未决执行。原始判题条件未改。候选审核的缺测不计为正式失败。仍需补足 6 份独立长链输入，未缩减 36 题与 60 个位置。
 
 已提出一项只适用于全新输入的备选筛法，需用户确认后才能采用。要求真实调用链跨至少三份生产文件，参考解实改其中至少两份。保持所有已有归类、判题、完整测试和费用上限，另列新增口径。未获确认时仍按原来的三份实改筛选。先运行页首两条只读命令，在独立准备目录预排新来源与顺序，核验历史和前序排除指纹，冻结新增队列的两个摘要并记入 `screening_runner.QUEUES` 后，才执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local batch --limit 6`。不能直接重复前面三个队列，不能以临时题代替保留题。
+
+## 在 a9ee65f 之后复核候选与盲测入口
+
+本次只补验收入口，未改产品或原有队列。在临时目录构造 60 位置的纯合成数据。旧检查器接受只换源码摘要、复用 B 程序的 C，也接受三端重复使用同一份空对象日志。单独篡改 D01/B 启动摘要及将 μ 的 R71 日志改为 `{}` 后，两项拒绝测试均先报 `ValueError not raised`。已修复，真实结果仍缺测。
+
+- 本地 R70 在归档前检查控制构建、两份程序、冻结配置、实际 Git 差异和判题输入。V 必须使用同一候选。正式 μ 路径用校准、启动与 R68 题面共同核对生产程序及传输版身份。在临时 Git 仓库用合成改动验证过数据流和原生端清单不漂移，构建及执行用替身。D 未完成前没有真实 C。登记步骤见[本地入口](../../r67-local.md#冻结后执行控制)。
+- R71 逐端要求两轮新的独立控制，重算反馈、拒绝、预算和版本，核对协议观察、时窗、撤销、独立工作区和清理。三端同一输入的重复夹具被拦截，随后分配独立随机种子。已闭合双轮可以在之后重读，缺少闭合的启动意图拦截重试。已知的登记前回执不能复用。公开重放仍需搭配原始回执和私有账本复核。
+- [μ 登记前单轮](evidence/local-mu-round.json) 在本机独占锁下，以 `local_platform.measure` 和 `desktop.baseline` 核对 5461966 的两份程序及受信环境。读取固定合成包后调用 `mu_control.run(deployment, raw, version, current=runner._consent)`。三次独立的生产任务和一次独立判题客机用时 244.182 秒。修复 5 次请求，先观察失败再改，末改后通过，独立重建目标和旧测各 1/1。拒绝场景 2 次请求，零执行。预算为 1 时仅派发 1 次，命令失败已确认，进程返回 1，零修改、零交付。回执未单列内部错误码，不能独立断言特定枚举值。收到退出并复核平台无残留。文件 SHA-256 为 7c63f16e8cfac11942f18eca14003a198c34f522abc4bc6975bb2afe648b5e59。
+- 从暂存树 `b83ee56e67d62d0cb67cb6fbf641e57e31baef15` 的干净源码运行 464 项离线测试，75.192 秒通过。链接器警告 libmu_posix_output.a 重复，未导致失败。独立运行模型传输测试 10 项通过。复用此前的 Pi 1.12.0 与 Codex 0.180.0 兼容性材料，核对实际包、执行器与配置，重放三端共 19 个不同的启动、输入、补丁、日志或轨迹指纹。未启动正式控制。
+
+以下命令只重放公开材料。正式双轮只能在 F 和三端版本冻结后进行。
+
+```sh
+(
+  set -eu
+  unset MU_DEEPSEEK_API_KEY
+  cd benchmarks
+  python3 -BS -m unittest $(find r67_r71 -name 'test_*.py' ! -name test_model_wire.py | sed -e 's|/|.|g' -e 's|\.py$||' | sort) r68.test_trace clients.test_attempt_capture goal.test_native_feedback goal.test_transport goal.test_meter goal.test_attempt -q
+  python3 -IBS r67_r71/test_model_wire.py ../build-r67/wire-Release/mu-study -q
+  python3 -IBS - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path.cwd()))
+from r67_r71 import desktop as d, phase_controls as cp
+root = d.ROOT_EVIDENCE / 'evidence'
+load = lambda name: d.parse((root / name).read_bytes())
+mu = load('local-mu-round.json')
+assert d.sha(Path(cp.mu_control.__file__).read_bytes()) == mu['code_sha256']
+assert mu['cleaned'] and mu['local'] == load('local-build.json')['local']
+seen = set()
+cp._round({k: mu[k] for k in ('started_ms', 'ended_ms', 'receipt')},
+          mu['version'], mu['version']['source_sha256'], seen, 0)
+for client in ('pi', 'codex'):
+    raw = (root / f'local-aligned-{client}.json').read_bytes()
+    saved, pair = d.parse(raw), load(f'local-pair-{client}.json')
+    assert d.sha(raw) == pair['control_sha256']
+    manifest = pair['manifest_sha256']
+    version = cp.native_runner.verify_trial(client, saved, pair['trial'],
+        manifest_sha256=manifest, trial_cleaned=pair['cleaned'])
+    data = {k: saved[k] for k in ('synthetic', 'log_sha256', 'cleaned', 'controls', 'image_sha256', 'runtime_sha256')}
+    cp._round(dict(started_ms=saved['started_ms'], ended_ms=saved['ended_ms'], receipt=data),
+              version, manifest, seen, 0)
+assert len(seen) == 19
+print('pre-registration only', len(seen))
+PY
+)
+```
+
+### 补充核查剩余 L4 来源
+
+只读核查此前区间缓存中 12 个完整行组、12,000 条元数据。先按历史和已审仓库指纹排除，再以实际生产补丁复核，额外 14 条均未通过。其他 104 个行组缺少完整列，按现有元数据找出的 4 条至少三文件的剩余记录均与已审仓库重合。没有下载新正文，不能声称已核查这些行组的全部源码。方法 f759d1562de2dd81e52179d5df12a4b91e78e2eb9932c87516dfb474b7e4451c，汇总 664782cd65266f21f1f1087a5be5e8f310f669cea69fe66c8b803797b6527486。首次复算缺少旧模块导入时要求的代理环境变量，随后按原准备环境复算摘要相同。脚本的离线钩子禁止联网。
+
+```sh
+(
+  set -eu
+  cd "$HOME/.mu-r67-private/curation/reserve14-staging"
+  p=$(command -v python3)
+  env -i HOME="$PWD" TMPDIR="$PWD" HTTPS_PROXY="$HTTPS_PROXY" "$p" -IBS -X utf8 scan14.py status
+)
+```
+
+状态仍为 WAITING。64 份回执复算与归档一致，30/36，L4 缺 6 份。原口径和 60 个正式位置保持不变。没有打开真实试题、启动远端作业或访问模型账户。待核销、预留和支出均为 0，授权上限剩余 ¥100。总检退出 1，106 个顺序缺项，首项为计划登记和授权绑定。下一步按[继续位置](#继续位置)复核新增来源，不能从候选构建或盲测入口跳过 D。

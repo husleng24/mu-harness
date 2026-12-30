@@ -112,7 +112,9 @@ def _outcome(row, report, judged, level):
 def _files(audit, row, public, report, judged):
     slot, arm = row['position'].split('/')
     _outcome(row, report, judged, audit.m['tasks'][slot]['level'])
-    verify_evidence.launch(row, audit.m, audit.versions[arm], audit.calibrations[slot])
+    admission = verify_evidence.launch(row, audit.m, audit.versions[arm], audit.checks['cal-'+slot])
+    if admission is not None:
+        _require(cases._digest(dict(admission, prompt_sha256=public['prompt_sha256'])) == row['launch_sha256'])
     raw = canonical(public).encode()
     _require(len(raw) <= 4*1024*1024)
     row['trace_sha256'] = sha(raw)

@@ -209,6 +209,15 @@ class RegisteredPositions(unittest.TestCase):
             self.run_step('trial', 'T01/Codex')
         self.dispatch.assert_not_called()
 
+    def test_started_client_control_keeps_the_observed_service_binding(self):
+        self.fixture.advance('R71-Codex')
+        folder = self.base/'R71-Codex'
+        folder.mkdir()
+        (folder/'start-1').touch()
+        with self.assertRaisesRegex(ValueError, 'existing client control'):
+            self.run_step('probe', None)
+        self.probe.assert_not_called()
+
     def test_no_client_choice_or_drift(self):
         self.fixture.advance('V01/C')
         with self.assertRaises(ValueError):

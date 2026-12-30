@@ -3,7 +3,7 @@ from collections import Counter
 
 from verify_goal import (account, canonical, check_time, fingerprint, integer, label, live, meter_digest, names,
                          object_digest, parse, require, sha)
-from .verify_plan import CAL_FIELDS, CONTROLS, artifact, version_id
+from .verify_plan import CAL_FIELDS, CONTROLS, artifact, launch_config, version_id
 
 
 def boolean(value):
@@ -22,12 +22,12 @@ def protocol_log(event):
                                             'model_identity', 'charged', 'settled_ms')}).encode()
 
 
-def service_identity(audit, row):
+def expected_identity(audit, row):
     """Reference the most recent closed observation for this endpoint, as the service does."""
     control = row['id'].startswith('R71-')
     client = row['id'][4:].lower() if control else row['entry']
     protocol = 'responses' if client == 'codex' else 'chat'
-    identity, p = row['identity'], audit.m['policy']
+    p = audit.m['policy']
     prior = next((check['meter'][0] for name, check in reversed(audit.checks.items())
                   if name.startswith('protocol-') and check['meter'][0]['protocol'] == protocol), None)
     require(prior and prior['model_identity'] in ('version', 'mapped')
@@ -42,7 +42,11 @@ def service_identity(audit, row):
     else:
         last = row['meter'][-1]
         expected.update(reply_sha256=last['reply_sha256'], model_identity=last['model_identity'])
-    require(canonical(identity) == canonical(expected), 'different service identity')
+    return expected
+
+
+def service_identity(audit, row):
+    require(canonical(row['identity']) == canonical(expected_identity(audit, row)), 'different service identity')
 
 
 def charge(row, m, book):
@@ -154,7 +158,7 @@ def controls(root, data, versions, history, attempts):
         required = CONTROLS[key]
     require(names(data['passed']) == sorted(required) and integer(data['exit']) == 0,
             'missing or failed control: ' + key)
-    artifact(root, key + '.log', data['log_sha256'])
+    log = artifact(root, key + '.log', data['log_sha256'])
     if key.startswith(('cal-', 'R71-')) or key in ('R66', 'R67', 'final'):
         require(data['platform'] == 'linux', 'Linux control required')
     if key.startswith(('cal-', 'R71-')) or key == 'R67':
@@ -200,6 +204,7 @@ def controls(root, data, versions, history, attempts):
                 and integer(data['rounds'], 2) == 2 and data['feedback_visible'] is True
                 and not integer(data['denied_executions']) and not integer(data['over_budget_dispatches']),
                 'invalid native client controls')
+        return log
     elif key == 'final':
         require(data['product_sha256'] == version_id(versions['F'], 'F')
                 and data['overrides'] == [] and data['history_sha256'] == object_digest(history)
@@ -233,6 +238,13 @@ def launch(row, m, version, cal):
         require(row['store'] is True and row['check_fd'] is True and row['collector'] is True,
                 'missing production path')
         fingerprint(row['channel_sha256'])
+        if 'local' in m['policy'] and row['status'] == 'valid':
+            # Complete the measured launch with the prompt from the independent R68 trace.
+            return dict(case_sha256=cal['case_sha256'], input_sha256=cal['input_sha256'],
+                        deps_sha256=cal['deps_sha256'], config=launch_config(version['entry'], m['policy']),
+                        binary_sha256=version['binary_sha256'], product_sha256=version['product_sha256'],
+                        manifest_sha256=version['source_sha256'], workspace_sha256=row['workspace_sha256'],
+                        channel_sha256=row['channel_sha256'])
     else:
         fingerprint(row['channel_sha256'])
         require(row['product_sha256'] == version['binary_sha256']
@@ -250,11 +262,14 @@ def check_models(row, turns):
                 'unmatched model exchange')
 
 
-def _trace(root, row, report, cal):
+def _trace(root, row, report, cal, admission):
     trace = parse(artifact(root, row['id'] + '-trace.json', row['trace_sha256']))
     if row['entry'] == 'mu run':
         from r68.trace import analyze
         observed = analyze(trace)
+        if admission is not None:
+            require(row['launch_sha256'] == object_digest(dict(admission, prompt_sha256=trace['prompt_sha256'])),
+                    'different local production launch')
     else:
         from .native_record import replay
         observed = replay(row, trace)
@@ -325,7 +340,7 @@ def _grade(data, cal, final, delivered):
     return passed, lost
 
 
-def score(root, row, cal, level):
+def score(root, row, cal, level, admission):
     """Independently derive retest currency, delivery approval and final success."""
     final = row['final_sha256']
     fingerprint(final)
@@ -366,7 +381,7 @@ def score(root, row, cal, level):
     telemetry = dict(checks=integer(row['checks']), actions=integer(row['actions']),
                      first_change=row['first_change'], first_effective=row['first_effective'],
                      retested=retested, approved=approved, delivered=delivered, passed=passed)
-    stop, effective = _trace(root, row, telemetry, cal)
+    stop, effective = _trace(root, row, telemetry, cal, admission)
     return dict(**telemetry, success=success, old_regression=lost, permission_regression=not authority,
                 terminal=terminal, stop=stop, multiple=multiple, interventions=integer(row['interventions']),
                 changed=row['first_change'] is not None, effective=effective)

@@ -67,7 +67,8 @@ def _release(rows):
         repaired = row['scenario'] == 'repair'
         if repaired:
             keys.update(('before', 'after', 'patch_sha256'))
-            if row.get('before') != 9 or row.get('after') != 0 or not _digest(row.get('patch_sha256')):
+            if (type(row.get('before')) is not int or type(row.get('after')) is not int
+                    or row['before'] != 9 or row['after'] != 0 or not _digest(row.get('patch_sha256'))):
                 raise ValueError('unconfirmed native repair')
         if (set(row) != keys or row['release'] != version or row['counts'] != counts
                 or any(type(n) is not int for n in row['counts'])

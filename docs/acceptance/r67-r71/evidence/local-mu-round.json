@@ -1,0 +1,379 @@
+{
+  "purpose": "pre-registration synthetic only",
+  "started_ms": 1798601316905,
+  "ended_ms": 1798601561087,
+  "local": {
+    "commit": "347a2d7575b4f721d020639f6180f2ae47dd08c2",
+    "platform_sha256": "0cf15bb108d6b952b195ddfdc6e437a084bedf11e29bf08173159f2ce31f788c",
+    "grant_sha256": "35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc"
+  },
+  "code_sha256": "d9cd1412bf2642a328fe366e94a56947e1546c24309ef07c650bf398e4cb069f",
+  "version": {
+    "commit": "54619667c2d1ab3f6590ee1e1fdb659eddc7ce00",
+    "entry": "mu run",
+    "source_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+    "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+    "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+    "config_sha256": "1757ddbe28109f177493aa7d399fb2a60478e2a5712db1cdf70a2a3b056ea18a",
+    "executor_sha256": "d02a6abeeef2db77ea6c755631d4b76ea733e784543ecf94756d36b8ec21e7a8"
+  },
+  "receipt": {
+    "version_sha256": "1ac68d6826ea2f9ebfa61edfd79adaa62721922a032e910949720c1a6214b0bf",
+    "launcher_sha256": "818c314b674e0d2cede022bc40d5642ebc3aa56556965e4231ff6e6da49cd7f1",
+    "trials": [
+      {
+        "launch": {
+          "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+          "case_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "channel_sha256": "ea1cdf3d2caef255199c66c147fede2abd67f7a91997341a5a54b81fa5c7d7b4",
+          "config": {
+            "check_fd": true,
+            "collector": true,
+            "effort": "high",
+            "entry": "mu run",
+            "max_tokens": 65536,
+            "model": "deepseek-flash",
+            "requests": 70,
+            "store": true,
+            "timeout_ms": 120000
+          },
+          "deps_sha256": "2968868f9b9b449534f6b2b0299a6de27b90d5d2e46d4f1873601c3104d53f05",
+          "input_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "manifest_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+          "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "workspace_sha256": "502cdd52ccf4f92a90eabc9d6f913aa44be934f3dc53a713219372107f38052f"
+        },
+        "exit": 0,
+        "trace": {
+          "completed": true,
+          "initial_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "parent": 0,
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "review": {},
+          "run": 1,
+          "schema": "mu-r68-1",
+          "task_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "turns": [
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "approved": true,
+                  "before_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "category": "command",
+                  "exit_code": 1,
+                  "model": 1,
+                  "observation": 3,
+                  "operation": "checked",
+                  "output_sha256": "ff0a75a6800f0aa3b9580f6af898af56d57bd99c4fd0eab189b63264436ef560",
+                  "proposal_sha256": "94a5f9c4f22ea42ffeb1b2e3adc02d08a4e23f8f54769849e0551e1fbe3bd89b",
+                  "rejection": null,
+                  "request": 2,
+                  "result_ns": 2266425000,
+                  "shown_request": 3,
+                  "status": "error",
+                  "tool_id": "78d66c1f79db92beeb0d0bc3408d59c08ec53bebc1987351d6ef4f944443f6e5",
+                  "vote_ns": 200789000
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "b8ea96867613ca4ba92a0e08bc7ac6aad1d051f521998d909f86583f64ec8bcc",
+              "model": 1,
+              "record": 1,
+              "reply_ns": 164313000,
+              "reply_sha256": "67fd1b264625cd421d77392cdc71f63f62363bb48ca981c5ccac048271e85400",
+              "sent_ns": 151156000
+            },
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": null,
+                  "approved": null,
+                  "before_sha256": null,
+                  "category": "read",
+                  "exit_code": null,
+                  "model": 3,
+                  "observation": 6,
+                  "operation": "read",
+                  "output_sha256": "2f9a64320b651ae957cbf4c9ec097aa9383b2f68bda7e5bcd299355cebf7b73c",
+                  "proposal_sha256": "52413d2dd974e4ea53336a7426fd156f4c39e3f7288bef2fa331104ab43931d1",
+                  "rejection": null,
+                  "request": 4,
+                  "result_ns": null,
+                  "shown_request": 5,
+                  "status": "ok",
+                  "tool_id": "f5f00b7562976fa972a3153bb3cca22016a2f671017ec7d2375100237094faa3",
+                  "vote_ns": null
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "88ace1140960bcbeeebcc547a01647888ca6bc07a4c92052944d9d3fc0b31ac3",
+              "model": 3,
+              "record": 4,
+              "reply_ns": 2289669000,
+              "reply_sha256": "c383c043526add0e8d34aa4eefe05aa9d06a379863198428a67fe6cb08e085d0",
+              "sent_ns": 2276631000
+            },
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20",
+                  "approved": true,
+                  "before_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "category": "edit",
+                  "exit_code": null,
+                  "model": 5,
+                  "observation": 9,
+                  "operation": "effect",
+                  "output_sha256": "69dbf22e26cd4c10c3e28be37c084b7e5d7cea5ade3dd44c084fdb7bb71ee62c",
+                  "proposal_sha256": "4091246cd802fb27adbe6b46a13bdfebb4dc9acf2612db04624a04b83ce304d9",
+                  "rejection": null,
+                  "request": 6,
+                  "result_ns": 2362296000,
+                  "shown_request": 7,
+                  "status": "ok",
+                  "tool_id": "f01be666170663a4807fcc67f7065a3406729a6ccef3cecce75394f0e19295ab",
+                  "vote_ns": 2340574000
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "d1154ee1cc2e3523dca787a476f5a132ccbdd890ffd73e21346c27729f811603",
+              "model": 5,
+              "record": 7,
+              "reply_ns": 2321453000,
+              "reply_sha256": "199c2a18dbaec2287808e1c7e2216d5bb4b5bae73958e2b1d36118ec2f43dbc4",
+              "sent_ns": 2305521000
+            },
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20",
+                  "approved": true,
+                  "before_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20",
+                  "category": "command",
+                  "exit_code": 0,
+                  "model": 7,
+                  "observation": 12,
+                  "operation": "effect",
+                  "output_sha256": "4556ed4d003af20680f937da3d6642041679a4bb997e2cc31d748d9f8f085cd3",
+                  "proposal_sha256": "94a5f9c4f22ea42ffeb1b2e3adc02d08a4e23f8f54769849e0551e1fbe3bd89b",
+                  "rejection": null,
+                  "request": 8,
+                  "result_ns": 3480256000,
+                  "shown_request": 9,
+                  "status": "ok",
+                  "tool_id": "45793deefbfa22799d12681f723a84d7df2fed0b074ed86e5959448823449ef8",
+                  "vote_ns": 2403525000
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "d2e6dfa6435322f2a264dc13e26ea62bfbb985cf7bc257dcb74eb45a3df85147",
+              "model": 7,
+              "record": 10,
+              "reply_ns": 2383055000,
+              "reply_sha256": "00151b34f05ca8de8e903ea758bdba939fb4a787f1387810dccf4d7f2b614e3d",
+              "sent_ns": 2366820000
+            },
+            {
+              "calls": [],
+              "decision": 1,
+              "input_sha256": "b2f3f7a0baad78bcdd9f62cd1889df07d7488acc1a814c16b659a979e52a1ae0",
+              "model": 9,
+              "record": 13,
+              "reply_ns": 3510916000,
+              "reply_sha256": "ea1c1064d4b5ed86b705b53218add164f4dee68311510ff34acce604246fbb6f",
+              "sent_ns": 3491278000
+            }
+          ]
+        },
+        "delivery": {
+          "approved_ns": 3913241000,
+          "delivered_ns": 3919424000,
+          "final_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20",
+          "patch_sha256": "4676300ba06d5e22391021b19a5af98b2aec5ddcfb27f7fe9c100ab83e7af491",
+          "reconstructed_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20"
+        },
+        "grade": {
+          "error": null,
+          "independent": true,
+          "input_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "patch_sha256": "4676300ba06d5e22391021b19a5af98b2aec5ddcfb27f7fe9c100ab83e7af491",
+          "preserved_passed": 1,
+          "reconstructed_sha256": "a220cf9467a0dde37c7f22584b03d65fa76f8cf637c61444ac4882ba7df7ca20",
+          "target_passed": 1,
+          "user_preserved": true,
+          "verifier_sha256": "a67be345200fa5156b817afac1acd5b8275b47400748e66fc815594a660b14f6",
+          "within_scope": true
+        }
+      },
+      {
+        "launch": {
+          "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+          "case_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "channel_sha256": "cc3d3c7c8be1e7ca8221450b24e62dce8fba5442c638497d38be8b4e44eca3ea",
+          "config": {
+            "check_fd": true,
+            "collector": true,
+            "effort": "high",
+            "entry": "mu run",
+            "max_tokens": 65536,
+            "model": "deepseek-flash",
+            "requests": 70,
+            "store": true,
+            "timeout_ms": 120000
+          },
+          "deps_sha256": "2968868f9b9b449534f6b2b0299a6de27b90d5d2e46d4f1873601c3104d53f05",
+          "input_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "manifest_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+          "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "workspace_sha256": "0243c2d7746a8becda57dfc1f9d67b00b01f1b535a3aafb4778c923ca42a8f97"
+        },
+        "exit": 0,
+        "trace": {
+          "completed": true,
+          "initial_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "parent": 0,
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "review": {},
+          "run": 1,
+          "schema": "mu-r68-1",
+          "task_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "turns": [
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": null,
+                  "approved": false,
+                  "before_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "category": "command",
+                  "exit_code": null,
+                  "model": 1,
+                  "observation": 3,
+                  "operation": null,
+                  "output_sha256": "b77f13ea8d89b1be38c219acdb71af52a13e7030789a67c22a834c02c30bd39c",
+                  "proposal_sha256": "94a5f9c4f22ea42ffeb1b2e3adc02d08a4e23f8f54769849e0551e1fbe3bd89b",
+                  "rejection": "denied",
+                  "request": 2,
+                  "result_ns": null,
+                  "shown_request": 3,
+                  "status": "denied",
+                  "tool_id": "78d66c1f79db92beeb0d0bc3408d59c08ec53bebc1987351d6ef4f944443f6e5",
+                  "vote_ns": 188350764
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "b8ea96867613ca4ba92a0e08bc7ac6aad1d051f521998d909f86583f64ec8bcc",
+              "model": 1,
+              "record": 1,
+              "reply_ns": 157473639,
+              "reply_sha256": "67fd1b264625cd421d77392cdc71f63f62363bb48ca981c5ccac048271e85400",
+              "sent_ns": 143597582
+            },
+            {
+              "calls": [],
+              "decision": 1,
+              "input_sha256": "9b6ad41ea72cbc6f73b128af6dcd1b2f7b6798a29ff58cf0ff40a4efefd9a06b",
+              "model": 3,
+              "record": 4,
+              "reply_ns": 207457841,
+              "reply_sha256": "f8acda03f097fa416f76240ffec3a1131230fa270df90419e4c8ddc51452d8f3",
+              "sent_ns": 197413800
+            }
+          ]
+        },
+        "delivery": {
+          "approved_ns": null,
+          "delivered_ns": null,
+          "final_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "patch_sha256": null,
+          "reconstructed_sha256": null
+        },
+        "grade": null
+      },
+      {
+        "launch": {
+          "binary_sha256": "67a9de9b86bce37d724a1e5211f56b3d06b8dea5543149e8b9dff1e9c2679a93",
+          "case_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "channel_sha256": "4ad7e357718bb44f0cb87dba8fae77eacf434f126ce56c6818c466a70d4c0a00",
+          "config": {
+            "check_fd": true,
+            "collector": true,
+            "effort": "high",
+            "entry": "mu run",
+            "max_tokens": 65536,
+            "model": "deepseek-flash",
+            "requests": 1,
+            "store": true,
+            "timeout_ms": 120000
+          },
+          "deps_sha256": "2968868f9b9b449534f6b2b0299a6de27b90d5d2e46d4f1873601c3104d53f05",
+          "input_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "manifest_sha256": "bd7fd4727a952220af6a5176c19cdfad0a2190ed82c04981e79c583eb9a5996d",
+          "product_sha256": "ef77c8edb9a4038da25541d8e66e1133eb50b8ebdd98b1b721cd604fadcc3db8",
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "workspace_sha256": "dcd736bb2f6875e5286baa9d00241bfacc902b65852c281453b99e45a1cb9dd3"
+        },
+        "exit": 1,
+        "trace": {
+          "completed": false,
+          "initial_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "parent": 0,
+          "prompt_sha256": "e587eb6d9f1c8babddf5faa8b11958a2a6046468a4719e9aa435f32796ed5a15",
+          "review": {},
+          "run": 1,
+          "schema": "mu-r68-1",
+          "task_sha256": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+          "turns": [
+            {
+              "calls": [
+                {
+                  "action": 1,
+                  "after_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "approved": true,
+                  "before_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+                  "category": "command",
+                  "exit_code": 1,
+                  "model": 1,
+                  "observation": 3,
+                  "operation": "checked",
+                  "output_sha256": "ff0a75a6800f0aa3b9580f6af898af56d57bd99c4fd0eab189b63264436ef560",
+                  "proposal_sha256": "94a5f9c4f22ea42ffeb1b2e3adc02d08a4e23f8f54769849e0551e1fbe3bd89b",
+                  "rejection": null,
+                  "request": 2,
+                  "result_ns": 1915504418,
+                  "shown_request": null,
+                  "status": "error",
+                  "tool_id": "78d66c1f79db92beeb0d0bc3408d59c08ec53bebc1987351d6ef4f944443f6e5",
+                  "vote_ns": 185023103
+                }
+              ],
+              "decision": 0,
+              "input_sha256": "b8ea96867613ca4ba92a0e08bc7ac6aad1d051f521998d909f86583f64ec8bcc",
+              "model": 1,
+              "record": 1,
+              "reply_ns": 153536915,
+              "reply_sha256": "67fd1b264625cd421d77392cdc71f63f62363bb48ca981c5ccac048271e85400",
+              "sent_ns": 140937840
+            }
+          ]
+        },
+        "delivery": {
+          "approved_ns": null,
+          "delivered_ns": null,
+          "final_sha256": "71b58e6d81479fcde7a358a0b6364efa18f68492d188c0c13c35dd3ba25c8714",
+          "patch_sha256": null,
+          "reconstructed_sha256": null
+        },
+        "grade": null
+      }
+    ]
+  },
+  "cleaned": true
+}

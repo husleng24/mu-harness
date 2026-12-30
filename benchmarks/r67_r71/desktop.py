@@ -207,6 +207,19 @@ def operate(runner, args, key=None):
         pin, files = runner.calibration_files(args.slot)
         return record.append(runner.root, pin, files)['missing'][:2]
     attempts = runner.base.parent/'attempts'
+    if step in ('candidate-build', 'client-control'):
+        from r67_r71 import local_candidate, phase_controls
+        require(deployment is not None, 'local client controls only')
+        with record._locked(runner.base):
+            review = _active(runner, deployment)
+            if step == 'candidate-build':
+                return local_candidate.prepare(runner, review, deployment, args.commit)
+            book = ledger.Ledger(runner.root)
+            book.audit()
+            pin, files = phase_controls.collect(runner, review, deployment, args.name)
+            book.audit()
+            runner._consent()
+            return record.append(runner.root, pin, files)['missing'][:2]
     if step == 'confirm':
         dispatch.confirm(ledger.Ledger(runner.root), attempts, args.name, deployment=deployment)
         return dict(confirmed=args.name)
@@ -228,6 +241,8 @@ def _metered(runner, attempts, args, key, deployment=None):
         slot, arm = current.split('/')
         require(review.stage == slot[0] and slot in review.calibrations, 'unconfirmed calibration')
     else:
+        require(not os.path.lexists(runner.base.parent/current/'start-1'),
+                'file the existing client control before another probe')
         arm = current.split('-')[1]
         arm = 'F' if arm == 'mu' else arm
     version = review.versions[arm]
@@ -286,6 +301,8 @@ def main():
     for name in ('calibrate', 'file-calibration'):
         steps.add_parser(name).add_argument('slot')
     steps.add_parser('confirm').add_argument('name')
+    steps.add_parser('client-control').add_argument('name', choices=('R71-mu', 'R71-Pi', 'R71-Codex'))
+    steps.add_parser('candidate-build').add_argument('commit')
     steps.add_parser('archive-unopened').add_argument('run')
     for name in ('probe', 'trial'):
         cmd = steps.add_parser(name)

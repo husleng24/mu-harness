@@ -159,8 +159,12 @@ def freeze(root, stage, versions, at_ms, *, prediction=None):
 def append(root, pin, files):
     """Append a single control or closed attempt. Do not overwrite a previously stored artifact."""
     audit = verify._audit(root)
+    suffixes = ('.json', '.log', '-trace.json', '-fault.json')
+    if pin['id'] == 'R70' and 'local' in audit.m['policy']:
+        require('R70-build.json' in files, 'missing candidate build')
+        suffixes += ('-build.json',)
     require(audit.records.endswith(b'\n') and pin['id']+'.json' in files
-            and all(name in (pin['id']+s for s in ('.json', '.log', '-trace.json', '-fault.json'))
+            and all(name in (pin['id']+s for s in suffixes)
                     for name in files), 'unexpected files')
     updated = audit.records+canonical(pin).encode()+b'\n'
     return _publish(root, audit, 'results.jsonl', updated, files)

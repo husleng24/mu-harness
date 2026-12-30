@@ -69,7 +69,7 @@ class Audit:
         require(row['position'] == position and trial == self.tried + 1
                 and row['plan_sha256'] == self.m['plan_sha256'],
                 'unexpected position or trial')
-        launch(row, self.m, self.versions[arm], self.calibrations[slot])
+        admission = launch(row, self.m, self.versions[arm], self.checks['cal-'+slot])
         for field in ('workspace_sha256', 'channel_sha256'):
             if field in row:
                 require(row[field] not in self.stamps, 'reused workspace or channel')
@@ -91,7 +91,7 @@ class Audit:
             require(row['status'] == 'valid' and (row['terminal'] == 'timeout'
                     or item['elapsed_ms'] <= self.m['policy']['max_ms']), 'unexpected trial outcome')
             level = self.m['tasks'][slot]['level']
-            item.update(score(self.root, row, self.calibrations[slot], level))
+            item.update(score(self.root, row, self.calibrations[slot], level, admission))
             self.scores[position] = item
             if self.stage == 'V':
                 self.selected = choose(self.scores, self.checks['R70'], self.m['revisions'][1]['prediction'])
@@ -155,9 +155,16 @@ class Audit:
         if formal:
             identity, trial, invalid = self._trial(position, row)
         else:
-            controls(self.root, row, self.versions, self.history, self.scores)
+            log = controls(self.root, row, self.versions, self.history, self.scores)
+            if name == 'R70' and 'local' in self.m['policy']:
+                from . import local_candidate
+                # Check the build before appending the immutable review. V must
+                # then freeze this exact candidate and the reviewed hypothesis.
+                local_candidate.verify(self.root, self.m['policy'], self.versions['B'], row)
             if name.startswith('R71-'):
+                from . import phase_controls
                 service_identity(self, row)
+                phase_controls.replay(self, row, log)
             if name.startswith('cal-'):
                 self.calibrations[name[4:]] = calibration(row, self.m)
                 if 'local' in self.m['policy']:
