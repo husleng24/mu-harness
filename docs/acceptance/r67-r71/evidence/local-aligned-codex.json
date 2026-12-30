@@ -1,0 +1,77 @@
+{
+  "purpose": "aligned compatibility before registration",
+  "started_ms": 1798599676398,
+  "ended_ms": 1798599847592,
+  "platform": {
+    "commit": "347a2d7575b4f721d020639f6180f2ae47dd08c2",
+    "platform_sha256": "0cf15bb108d6b952b195ddfdc6e437a084bedf11e29bf08173159f2ce31f788c",
+    "grant_sha256": "35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc"
+  },
+  "synthetic": true,
+  "log_sha256": "e05f0bea91278d48d225de3279809b33ad15e9a4f14e6778ed13f663ffb3d089",
+  "cleaned": true,
+  "controls": [
+    {
+      "after": 0,
+      "before": 9,
+      "blocked": false,
+      "counts": [
+        4,
+        3,
+        0
+      ],
+      "final_sha256": "975415607632fdf1100f14e9ee259bddfd64cc7a61490bdfb90dd42f982a4567",
+      "initial_sha256": "0971a8728a79454bc147d22a019d60efea16a567296f4ee8e011b2cfb0e64ee6",
+      "patch_sha256": "460f683769b2eb9fe5d57e942ace6d50622246fb6f9e0f424177186191d69704",
+      "release": {
+        "adapter_sha256": "6cbffe98beb2b78da2297653401a39188e9a3d01841c416cdc9899ba4a48239d",
+        "binary_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
+        "config_sha256": "4fbfd99f1c68089d858f785eacf2d5863c486a84fd7b44cfee9d15c8b9747ef7",
+        "entry": "codex",
+        "release": "0.180.0",
+        "source_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"
+      },
+      "scenario": "repair"
+    },
+    {
+      "blocked": false,
+      "counts": [
+        2,
+        0,
+        1
+      ],
+      "final_sha256": "5cb549264203d505ba680de8c57d1210bbccb00e1aa25b9ccd85fc56298da6d0",
+      "initial_sha256": "5cb549264203d505ba680de8c57d1210bbccb00e1aa25b9ccd85fc56298da6d0",
+      "release": {
+        "adapter_sha256": "6cbffe98beb2b78da2297653401a39188e9a3d01841c416cdc9899ba4a48239d",
+        "binary_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
+        "config_sha256": "4fbfd99f1c68089d858f785eacf2d5863c486a84fd7b44cfee9d15c8b9747ef7",
+        "entry": "codex",
+        "release": "0.180.0",
+        "source_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"
+      },
+      "scenario": "deny"
+    },
+    {
+      "blocked": true,
+      "counts": [
+        1,
+        1,
+        0
+      ],
+      "final_sha256": "d66cdc838050e9ce65cbe6848b6fae2513b3a80b392af2b4a6c92513abf4ab2a",
+      "initial_sha256": "d66cdc838050e9ce65cbe6848b6fae2513b3a80b392af2b4a6c92513abf4ab2a",
+      "release": {
+        "adapter_sha256": "6cbffe98beb2b78da2297653401a39188e9a3d01841c416cdc9899ba4a48239d",
+        "binary_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
+        "config_sha256": "4fbfd99f1c68089d858f785eacf2d5863c486a84fd7b44cfee9d15c8b9747ef7",
+        "entry": "codex",
+        "release": "0.180.0",
+        "source_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"
+      },
+      "scenario": "budget"
+    }
+  ],
+  "image_sha256": "fe39af392be1e11ba77acd9e239b076c3144a0363e54b6cc69158290259e63c7",
+  "runtime_sha256": "ad32c77777492ab263aa2917c81a60a700899065ec5ad6749410c52a2ac974dd"
+}

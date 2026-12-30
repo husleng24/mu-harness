@@ -432,3 +432,42 @@ shasum -a 256 "$helper"
 8efeeab 后接入[按冻结位置选择输入](../../r67-local.md#按冻结位置选择输入)。旧代码只接受 D/B，且合成回归观察到程序被替换时，`client_input` 已调用一次。现在从已核验的计划选择唯一下一位置和端点，加载只读提交中的 μ 文件或复算原生包身份，核对缓存、适配器及执行器。实际装配再比对一次。错配不许解封或启动。D 后只有已冻结的本地 V 和 T 可进入相应路径，已登记的 B 必须再核。保留逐项审批、协议验证、题目校准和判题机独立回收要求。
 
 在仓库根执行 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop r67_r71.test_dispatch r67_r71.test_local_products r67_r71.test_local_build r67_r71.test_trial_runner.CommittedImage r67_r71.test_trial_runner.Grading r67_r71.test_product_snapshot -q)`，48 项通过。合成计划覆盖 B、C、C、B 的交替次序，T 三端的协议、错位拒绝、配置漂移、阶段不符和独立输入。未选择真实 C 或 F。此前控制不证明新增的程序与提交绑定。核对没有登记或阶段冻结后，将原 7bf7865 控制回执原样归档，摘要未变。新执行器须重新执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local build-control` 并核对成功，才可登记。已冻结的客机平台、校准程序和判题材料不变。
+
+## 对齐 Pi 和 Codex 的实际启动
+
+两次都是登记前的兼容性验证。采用与生产相同的 65536 输出上限与 120000 毫秒动作时限。模型回复均为合成内容。控制和串口实测使用不同的合成缺陷，后一条路径的修改与导出均依赖实际检查结果，另启客机重建并判题。两端均在断网客机确认修复 9 → 0、拒绝后执行 0 次、预算负控只接受 1 次请求。各自串口控制有 4 次决策，3 次工具审批和单独导出，重建后目标与保留测试各 1 项通过。退出和清理均已确认。
+
+| 客户端 | 合成控制 | 串口及独立判题 | 版本摘要 |
+|---|---|---|---|
+| Pi 1.12.0 | [88.597 秒](evidence/local-aligned-pi.json) | [129.875 秒](evidence/local-pair-pi.json) | 6513b8d4f0bff256fee6e8a527f17f5bd723c6cc0291dd760c02143ba23191b8 |
+| Codex 0.180.0 | [171.194 秒](evidence/local-aligned-codex.json) | [153.689 秒](evidence/local-pair-codex.json) | 4a7f143163c898e1147cc4a41b24a959bea60133c6af347e2f385e7ba94875c4 |
+
+先后在独占锁下调用 `native_runner.run` 和 `trial_demo.exercise`，仅使用已确认的 `synthetic.blob`。控制代码为 8efeeab。随后在 5461966 用 `local_platform.client_manifest` 重读实际缓存和适配器，核对包、二进制、Pi 的 Node、配置与执行器。独立复算得到上表两个版本摘要。下面只需公开材料，不调用服务或启动客机。在该提交或原生试验输入未变化的版本运行。不能用这些回执替代 F 冻结后的 R71 控制。
+
+```sh
+(
+  set -eu
+  unset MU_DEEPSEEK_API_KEY
+  cd benchmarks
+  python3 -BS - <<'PY'
+from pathlib import Path
+from r67_r71 import desktop as d, native_runner, trial_runner as runner
+base = d.ROOT_EVIDENCE / 'evidence'
+for client in ('pi', 'codex'):
+    blob = (base/f'local-aligned-{client}.json').read_bytes()
+    control = d.parse(blob)
+    pair = d.parse((base/f'local-pair-{client}.json').read_bytes())
+    assert pair['control_sha256'] == d.sha(blob)
+    assert pair['platform'] == control['platform']
+    assert control['started_ms'] < control['ended_ms'] == pair['started_ms'] < pair['ended_ms']
+    assert pair['synthetic'] == d.screening_runner.SYNTHETIC
+    source = d.object_digest(runner.inventory(runner.sources(False, client)))
+    assert pair['manifest_sha256'] == source
+    version = native_runner.verify_trial(client, control, pair['trial'],
+                                         manifest_sha256=source, trial_cleaned=pair['cleaned'])
+    print(client, version['release'], d.object_digest(version))
+PY
+)
+```
+
+5461966 的干净暂存树按[联合命令](#独立重放-a91e153)运行 439 项，全过，链接时仍提示重复静态库。Mac 合成传输另有 10 项通过。公开总检报告 WAITING，仍缺登记与全部正式位置，退出 1。无费用、无模型请求、无远端改动。

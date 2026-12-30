@@ -1,0 +1,37 @@
+{
+  "purpose": "synthetic serial client and independent grader before registration",
+  "started_ms": 1798599535593,
+  "ended_ms": 1798599665468,
+  "platform": {
+    "commit": "347a2d7575b4f721d020639f6180f2ae47dd08c2",
+    "platform_sha256": "0cf15bb108d6b952b195ddfdc6e437a084bedf11e29bf08173159f2ce31f788c",
+    "grant_sha256": "35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc"
+  },
+  "control_sha256": "ea72deb4c13770ce7157eb354074a271082c71cd2e3cc7048b14ac8dc1ecf87f",
+  "manifest_sha256": "d0cf4f718457024d4b44bd868f284faf1ff9d7d18d35e94bde574c7df3493a4a",
+  "cleaned": true,
+  "synthetic": "49875837e943ecaacb7e32b4a48709018454b292caa075031a675bf915d42aca",
+  "trial": {
+    "binary_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+    "product_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+    "manifest_sha256": "d0cf4f718457024d4b44bd868f284faf1ff9d7d18d35e94bde574c7df3493a4a",
+    "config": {
+      "effort": "high",
+      "entry": "pi",
+      "max_tokens": 65536,
+      "model": "deepseek-flash",
+      "requests": 70,
+      "timeout_ms": 120000
+    },
+    "version": {
+      "adapter_sha256": "4deff57aa7d435b158b20b367e0a7295802df33c624232392508f4141617d8ef",
+      "binary_sha256": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+      "config_sha256": "1ac50a509e1f88cf9d0c15902d1c79040fc565fc357d8db4bb433e1161d17286",
+      "entry": "pi",
+      "executor_sha256": "b3d9bc7a6b2ca6e304c14b97fa1c3eed362aa7684930cf829c3a5bb6b6ec162e",
+      "node_sha256": "7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c",
+      "release": "1.12.0",
+      "source_sha256": "533059158794f96d12a1bdb93cc66f3926b909e098f4bb74e123a1b9f736270a"
+    }
+  }
+}
