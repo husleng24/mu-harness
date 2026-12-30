@@ -335,3 +335,49 @@ for name in ('pi', 'codex'):
 PY
 )
 ```
+
+### 入选条件与来源复核
+
+在 9cb7eeb 上，从原始归档、来源元数据、清单、用户副本、判题包和已关闭回执交叉核对首三批。78 个仓库分属 78 个独立组。元数据汇总摘要 c1bdcfbfe59f641ab6052ca168e84f45a421181c795cfc1d0ade5c156605998b。已合格的 8 个 L2 均有复现依据，8 个 L3 均涉及多个生产文件，2 个 L4 的每份三文件链均有两处语法关联。这项检查无法单独证明动态调用路径。形态核对不代替校准或正式成绩。
+
+```sh
+helper="$HOME/.mu-r67-private/curation/verify-first-three.py"
+shasum -a 256 "$helper"
+(cd benchmarks && env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME="$HOME" LC_ALL=C python3 -IBS -X utf8 "$helper")
+```
+
+本机复核脚本 SHA-256 为 bbcf1398ac29f5ccee0c26c28c25be0165c0187e63d506cdc55e3b027426d3a7。以下编号为私人准备目录编号。每个新草案均须另行审核和冻结才能入队。不得把未进入正式预筛的项目算作模型失败。
+
+| 编号与公开来源 | 方法 SHA-256 | 顺序 SHA-256 | 当前证据 |
+|---|---|---|---|
+| 7 [Scale-SWE-Verified](https://huggingface.co/datasets/PrimeIntellect/Scale-SWE-Verified/tree/2c29b67e0ea4d7819f60d8a10d7475a7ad89ccd6) | 38c915a47b42772c4f341c2e556559bf408b6cd2aea734298b4124b900bf840c | ebf637073e159fe424be081d233b29e2af02af6c14c5cba2fab755633f0be33c | 原始汇总 26d393949a2d74b39cd79891750251f38aaf82824e65f81e748427dec5f24ffe |
+| 8 [SWE-rebench-V2-PRs](https://huggingface.co/datasets/nebius/SWE-rebench-V2-PRs/tree/fbf0ecf50f268d5344149e2f0097db6bede83737) | 814b530c86ee02ea16fed2aafaf3ceeecf68b9c91e36c7031460d2f95a82a908 | 646a15de356e33227cb8c10ee4e95d9371550d73a927ba8f7b2f6e968e894ab9 | 区间回执 f90e4e7fdcaa3c45aed074bb0d877bd73a70942ec8d8d07fb875869a9e40c8e3 |
+| 9 首批准入范围的额外未入队输入 | 740816fcafb5662c3d2c9a953ecf07f47e6cf2a6ff1fde716dc28fd07072b303 | ddf39b44b6c7bd8f40d001795ef27a8fc0b03cf95f231a2e995a803467759b04 | 归档汇总 9a69230010a8a36f579ace476f9b19927044a830b789ccb0bfceb3b22a267c38 |
+| 10 [MEnvData-SWE](https://huggingface.co/datasets/ernie-research/MEnvData-SWE/tree/edfaa7bf15ada849c3bd63f55a5e3ab9e85359c2) | 2471ab5da5e04fa81f0a78c9cca5a1c52f2a2f4a6612cd0d8e3e1dd923ea4d50 | 0770dd87cce23d8fff74ec3c65ba44a76e512c519749ba6735b7f05f43911a40 | 回执 64cdd743e521a3c779beb4bdd9d01d821ab01f6c809613120f5a6ae9c6e0dffa |
+| 11 [SWE-rebench 完整索引](https://huggingface.co/datasets/nebius/SWE-rebench/tree/89cdfbab4ab1bd8f5a658bb212d1b63624f4f881/data) | b3028e14bfa5d3a3381d65c006aee2369017826cb0db3fec8ec1206df259b144 | 26dabe3fe17948c77cf8435cb9b6101f9f5630627fc431ec6d8ab85d83907149 | 元数据汇总 db9a5a46e1fe0d4d52faaee54cb20cd7d06b3a4301105f92cb9f57c864f8fcc0 |
+
+- 7 只处理开发者原始测试，不取合成脚本。17,202 条记录中，284 条的原 PR 和测试补丁路径有重合。另冻方法 4b7c1c0170dd16ae06a18a267ca6d644a71def46ccc2404cf274785344b7ba61，在 279 条中能逐字节拆分并原序重建，26 项进入源码审核，无合格包。回执 e394d6be5de19c0b548c85f0bceb3369bae8bfaa77c276609c6e1eb5b1757f34。按原 SHA-256 重新取得 8 份缺依赖的公开归档并留存，7 项另有链路、补丁或测试问题，1 项需要原生依赖。只读依赖核对摘要 b6e34537e77fd6c0217e06144580fccadd5ffd03aa909908b934eb5a986ad406。
+- 8 取 261 个区间共 246,740,432 字节，没有获取完整分片或题库镜像。按许可、pytest 和变更文件数找到 13,171 条，公开 PR 原始缺陷陈述等条件剩 143 条，按预排的区间顺序检查其中 41 条，0 个入列。余下 102 条缺测。离线重放原区间与摘要，结果 99ab3e6f721ed3f203101e41d9c151d7f69ebde32252b8e2e6228b58346377ab。只证明所取区间。
+- 9 原三批的后备预审曾把首批允许的 12 项目标与 180 项旧测收窄到 6 与 90。新来源只对没有入队、没有执行过的输入恢复首批范围，仍保留完整测试及各组字节限制，附带文档须验证与执行无关才保留原貌。代码、测试、三份生产文件、隔离和校准条件不变。1,006 个审核位置中 19 个进入源码检查。7 份超过压缩传输限制，5 份触发隐私检查，余下涉及测试节点、网络、文件类型、文档或调用链。均未入队。
+- 10 核对完整 JSONL。477 条 Python 记录中 23 条进入 L4 初选，1 条通过题面预审。无法静态核实完整测试身份，拒绝。只保留该归档的传输摘要与结果，可离线重放到初选并核对回执，不能从摘要重做最后的源码检查。
+- 11 前一索引仅含 6,542 条。完整两片 21,336 条与原索引有重合，不相加。排除既有记录和仓库后，414 个位置中仅 1 个通过全部静态元数据筛选。初次本地驱动重复初始化，其后私有目录限额沿用了旧值，均在取归档前中止。核对无获取意图后修正。第一次 HTTPS 获取未收到正文，curl 返回 16。没有题包或判题结论。复核时修正审核程序在绑定方法摘要前复制旧值的问题。用既有记录复算，不再执行该次获取。原汇总 54744336012d4383f6c6e6af56db0a83acfe63fd9da68bb4b3da180c660a8fb9。
+- 11 另冻公开传输核查 b020537ea8cc18f56c6cf35067ef15e885f24ab44b99e323e34ff98dfc9737ff。原 HTTPS 请求没有正文，仅用相同公开提交、相同 TLS 校验和容量，显式指定 HTTP/1.1 一次，取得 180,650 字节。完整预审拒绝，未确认三文件调用链，回执 a7d1525af9326219f2e023bd131cdb26d3278356c6622d4e2501d44d556a7b2b。没有补试、重新发出模型请求或重复执行项目。
+
+私有原件的重放入口如下。8 的重放器禁止网络及外部进程。9 的首次并行复核因独占锁拒绝，未强行解锁，由持锁准备者完成离线重放。11 的两种传输分别保留。上述五个目录没有产生新增队列，正式试次仍为 0/60，未建立计费账本。
+
+```sh
+(
+  set -eu
+  p=$(command -v python3)
+  cd "$HOME/.mu-r67-private/curation"
+  offline() {
+    (cd "$1" && shift && env -i HOME="$PWD" TMPDIR="$PWD" HTTPS_PROXY="$HTTPS_PROXY" "$p" -IBS -X utf8 "$@")
+  }
+  shasum -a 256 reserve7-staging/separated/{report.json,dependency-review/report.json}
+  offline reserve8-staging replay8.py
+  offline reserve9-staging run9.py audit
+  offline reserve10-staging evaluate10.py replay
+  offline reserve11-staging audit11.py audit
+  offline reserve11-staging public-http1/recover.py replay
+)
+```
