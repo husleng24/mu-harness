@@ -239,3 +239,99 @@ python3 -IBS benchmarks/r67_r71/desktop.py --local screening-report |
 ```
 
 本次按“独立重放”一节的联合命令，在暂存树干净导出中 419/419 通过，仍有重复静态库的链接警告。另运行 `python3 -IBS benchmarks/r67_r71/test_model_wire.py build-r67/wire-Release/mu-study -q`，Mac 专用合成通道 10/10 通过。总检退出 1，状态 WAITING，首个缺口仍为计划登记和授权绑定。起点至当前、暂存及未暂存的空白检查均通过。
+
+### 长链候选的独立静态审核
+
+以下批次均未生成新的封存位置或预筛队列。公开来源总数包含重合项和不适用的题，不能求和作为样本量。复核时分别从本机原件检查方法和顺序摘要，并重放预审。只在 Mac 上处理静态字节，没有运行任何外部项目源码。
+
+| 新来源 | 核对结果 | 方法 SHA-256 | 审核顺序 SHA-256 | 结果摘要或回执链头 |
+|---|---|---|---|---|
+| [SWE-bench-Live](https://huggingface.co/datasets/SWE-bench-Live/SWE-bench-Live/tree/dab87cb04e8200db52ed385e6cb91af853a29595/data) | 1,888 个 ID 中 319 个满足文件数初筛。进入原有限制检查的 77 个中，55 个测试数量超限，22 个题面不合格。入列 0 | 8f7a3e93c583c25cfccf98f534429d161c7636bfca8a841687211bf6291e6cdb | b869e53e4f3d4cec804098716f4a78ec673f4f11eb5c1b1b70f7250c087c46d9 | 991a41319a473603b70a7c9585ea49fe041ec8964016cb2332a6393bc4c4478a |
+| [SWE-rebench-V2 清理后的 Python 子集](https://huggingface.co/datasets/whitecircle/swe-rebench-v2-clean-python-tasks/tree/17038e42a5a92252531a7fa4be271cb97c6a936d) | 4,337 条、508 个仓库，191 个 L4 位置，20 个进入细审，9 份源码归档。10 个缺陷依据不足，2 个测试不支持，2 个归档根路径不符，其余涉及路径、内容、大小、旧测改动、补丁不完整或缺少三文件链。入列 0 | c16f27b1cead01d4e2bad80de7b8203f05694b95fa46dcdb386bbd1e2f6becad | ba007fc252f0e2d64aa90e55cf8fb37bf681304b2f3094b1e5b0e7db22480910 | 51fbed8dda49f869e384e262ce7ad69c1918c14f62166a8d14f82dec63c94853 |
+| 公开 GitHub 已合并 PR | 两批 200 个，90 个进入差异审查。79 个生产文件数不符，4 个混有其他生产格式，其余涉及测试、路径、大小限制。入列 0 | ae2cecfa16d9989588c35269e96418a4369cba7a3652573a9036a4cf8f09f916 | 82ca02e8395769452ab8f736d0aeb63a554e2cafb1ab3d75a970e325a80b1fca | 2c36a07cfaa392c36819884db230621494308a473dc486e877585aa7090f595b |
+
+第 5 个准备目录的恢复说明摘要为 dc7421d8ef9a4056b6d7010ce473a0396bd1d8c377a3f7a4a556f35ddb3ccb62。归档根路径不符时中止该项，保留拒绝，没有再发获取请求。各目录编号只表明准备顺序，进入正式候选前需另做跨队列去重和冻结。仅在保留准备原件的机器上执行以下离线复核。
+
+```sh
+(
+  set -eu
+  cd "$HOME/.mu-r67-private/curation"
+  check_metadata() {
+    (cd "$1" && shift && env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME="$PWD" TMPDIR="$PWD" LC_ALL=C LANG=C python3 -IBS -X utf8 "$@")
+  }
+  check_metadata reserve4-staging audit.py
+  check_metadata reserve5-staging reserve5.py status
+  check_metadata reserve6-staging collect.py audit
+)
+```
+
+### 本地 Pi 和 Codex 兼容性
+
+在 b08665c 上分别指定 `CLIENT=pi` 和 `CLIENT=codex`，依次显式调用 `native_runner.run`，使用同一已校验的本地客机部署、纯合成输入和响应。逐端独立核对以下明细。两端的修复从退出 9 到末版退出 0。修复、拒绝、限额三项的模型交换数、执行数、拒绝数分别为 [4,3,0]、[2,0,1]、[1,1,0]。仅修复改变了初始版本。两次均确认关机及临时目录回收。未接触实际账户或题目，未发出真实请求。合成命令不能替代 F 冻结后每端两轮正式控制及 T 盲测。两条本地启动记录的脚本骨架如下，已有回执时只执行下方复核命令。
+
+```sh
+set -eu
+unset MU_DEEPSEEK_API_KEY
+umask 077
+cd benchmarks
+time python3 -IBS - "$CLIENT" <<'PY'
+from pathlib import Path
+import os,sys,time
+sys.path.insert(0,str(Path.cwd()))
+from r67_r71 import desktop as d, local_platform, native_runner
+client=sys.argv[1]
+assert client in ('pi','codex')
+r=d.screening_runner.Runner(d.ROOT_EVIDENCE,d.ROOT/'build-r67/public')
+out=r.root/'evidence'/('local-preflight-'+client+'.json')
+with d.record._locked(r.base):
+    r._consent()
+    assert not os.path.lexists(out) and not os.path.lexists(r.pending)
+    deployment=local_platform.measure(r.root)
+    assert r._demo()==deployment.platform_sha256
+    start=time.time_ns()//1000000
+    result=native_runner.run(deployment.client,deployment.client/'cache',client,local=deployment.local)
+    end=time.time_ns()//1000000
+    assert result['cleaned'] and result['synthetic'] and local_platform.measure(r.root)==deployment
+    data=d.record._json(dict(purpose='local compatibility before registration',started_ms=start,ended_ms=end,platform=deployment.binding(),**result))
+    d.record._store(out,data)
+    print(client, 'synthetic', (end-start)/1000,d.sha(data),[row['counts'] for row in result['controls']])
+PY
+```
+
+| 客户端 | 客机实测秒数 | 原始汇总文件 SHA-256 |
+|---|---:|---|
+| [Pi 1.12.0](evidence/local-preflight-pi.json) | 105.883 | 89b0cf67e094b23e7ba7ea79d529a0a31816ac2aa8dcf19badbb4b7d96aa0313 |
+| [Codex 0.180.0](evidence/local-preflight-codex.json) | 227.270 | ae0272ff51f900c0dc7fc9dee80a3ce39aac2c04c0d344835a37d3890cd53e69 |
+
+从仓库根目录只读复核，不会再启动客机。二进制摘要与本轮锁定的原始包解出值相同。
+
+```sh
+(
+ unset MU_DEEPSEEK_API_KEY
+ cd benchmarks
+ python3 -BS - <<'PY'
+from r67_r71 import desktop as d, native_image
+from pathlib import Path
+import hashlib, json
+root = d.ROOT_EVIDENCE/'evidence'
+prev = 0
+deployment = json.loads((root/'local-build.json').read_bytes())['local']
+for name in ('pi', 'codex'):
+    raw = (root/f'local-preflight-{name}.json').read_bytes()
+    data = json.loads(raw)
+    assert data['synthetic'] is True and data['cleaned'] is True and data['platform'] == deployment
+    assert prev < data['started_ms'] < data['ended_ms']
+    prev = data['ended_ms']
+    items = data['controls']
+    assert [x['scenario'] for x in items] == ['repair','deny','budget']
+    assert [x['counts'] for x in items] == [[4,3,0],[2,0,1],[1,1,0]]
+    assert [x['blocked'] for x in items] == [False, False, True]
+    assert [x['initial_sha256'] == x['final_sha256'] for x in items] == [False, True, True]
+    assert (items[0]['before'], items[0]['after']) == (9,0)
+    version = items[0]['release']
+    assert all(x['release'] == version for x in items)
+    assert version['entry'] == name and version['release'] == native_image.RELEASE[name]
+    print(name, version['release'], version['binary_sha256'], hashlib.sha256(raw).hexdigest())
+PY
+)
+```
