@@ -97,7 +97,8 @@ def control(client, scenario):
     supervisor.require_guest()
     synthetic = Control(client, scenario)
     requests = 1 if scenario == 'budget' else 70
-    console = Console(client, TASK, synthetic.exchange, synthetic.authorize, max_tokens=8192, requests=requests)
+    timeout_ms = 120000
+    console = Console(client, TASK, synthetic.exchange, synthetic.authorize, max_tokens=65536, requests=requests)
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)/'work'
         work.mkdir()
@@ -108,9 +109,11 @@ def control(client, scenario):
 
         def admit(launch):
             return (launch['initial_sha256'] == initial.digest and launch['version']['entry'] == client
-                    and launch['task_sha256'] == hashlib.sha256(TASK).hexdigest() and launch['requests'] == requests)
+                    and launch['task_sha256'] == hashlib.sha256(TASK).hexdigest() and launch['requests'] == requests
+                    and launch['max_tokens'] == console.max_tokens and launch['timeout_ms'] == timeout_ms)
 
-        report = native_guest.run(client, work, TASK, console, time.monotonic()+180, admit=admit)
+        report = native_guest.run(client, work, TASK, console, time.monotonic()+180, admit=admit,
+                                  timeout_ms=timeout_ms)
         actions = [dict(zip(report['fields'], row, strict=True)) for row in report['actions']]
         require(report['counts'][0] == len(synthetic.received) and len(actions) == len(synthetic.proposed)
                 and report['blocked'] == (scenario == 'budget'))

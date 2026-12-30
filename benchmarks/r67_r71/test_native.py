@@ -328,6 +328,28 @@ class Native(unittest.TestCase):
 
 
 class Packaging(unittest.TestCase):
+    def test_synthetic_guest_uses_formal_limits_except_for_budget_control(self):
+        class Captured(Exception):
+            pass
+
+        def inspect(name, work, task, console, deadline, *, admit, timeout_ms=120000):
+            self.assertEqual((console.requests, console.max_tokens, timeout_ms),
+                             (1 if scenario == 'budget' else 70, 65536, 120000))
+            launch = dict(version=dict(entry=name), task_sha256=guest._sha(task),
+                          initial_sha256=check_execution.freeze(work).digest,
+                          requests=console.requests, max_tokens=console.max_tokens, timeout_ms=timeout_ms)
+            self.assertTrue(admit(launch))
+            self.assertFalse(admit(dict(launch, max_tokens=8192)))
+            self.assertFalse(admit(dict(launch, timeout_ms=119999)))
+            raise Captured
+
+        with (patch('supervisor.require_guest'), patch.object(guest, 'run', side_effect=inspect),
+              patch.object(tempfile, 'tempdir', str(Path(tempfile.gettempdir()).resolve()))):
+            for client in ('pi', 'codex'):
+                for scenario in ('repair', 'deny', 'budget'):
+                    with self.subTest(client=client, scenario=scenario), self.assertRaises(Captured):
+                        control.control(client, scenario)
+
     def test_codex_catalog_matches_original_instructions_and_fail_closed(self):
         original = b'synthetic instructions\n'
         with patch.object(image, 'PROMPT', (b'synthetic', len(original), guest._sha(original))):
@@ -456,9 +478,12 @@ assert native_trial.native_guest.ADAPTER.name == 'r71'
                     compile(src, path, 'exec')
         self.assertEqual(len(runner.sources()), 6)
 
-    def test_runner_requires_clean_exit_and_all_controls(self):
-        pin = dict(entry='codex', source_sha256='a'*64, release='0.180.0', adapter_sha256='b'*64)
+    @staticmethod
+    def transcript(client):
+        pin = dict(entry=client, source_sha256='a'*64, release=image.RELEASE[client], adapter_sha256='b'*64)
         version = dict(pin, binary_sha256='c'*64, config_sha256='d'*64)
+        if client == 'pi':
+            version['node_sha256'] = '0'*64
         raw = b''
         for name, counts in [('repair', [4, 3, 0]), ('deny', [2, 0, 1]), ('budget', [1, 1, 0])]:
             row = dict(scenario=name, counts=counts, blocked=name == 'budget', release=version,
@@ -467,7 +492,51 @@ assert native_trial.native_guest.ADAPTER.name == 'r71'
                 row.update(before=9, after=0, final_sha256='f'*64, patch_sha256='a'*64)
             raw += b'R71 RESULT '+wire(row)+b'\n'
         end = b'populated 0\nfrozen 0\nGUEST_EXIT=0\n'
+        return pin, raw, end
+
+    def test_runner_requires_clean_exit_and_all_controls(self):
+        pin, raw, end = self.transcript('codex')
         self.assertTrue(runner.receipts(raw+end, 0, pin)['cleaned'])
         for damaged in (raw, end, raw+raw+end, (raw+end).replace(b'"blocked":true', b'"blocked":false')):
             with self.assertRaises(ValueError):
                 runner.receipts(damaged, 0, pin)
+
+    def test_controls_and_formal_guest_must_share_native_identity(self):
+        for client in ('pi', 'codex'):
+            pin, raw, end = self.transcript(client)
+            controls = dict(runner.receipts(raw+end, 0, pin), image_sha256='1'*64, runtime_sha256='2'*64)
+            manifest = '3'*64
+            initial = SimpleNamespace(digest='4'*64, identity=(1, 2), stamps=[])
+            job = dict(task='demo', case_sha256='5'*64, deps_sha256='6'*64,
+                       input_sha256=initial.digest, requests=70, max_tokens=65536)
+            launch = dict(initial_sha256=initial.digest, task_sha256=guest._sha(b'demo'), requests=70,
+                          max_tokens=65536, timeout_ms=120000, version=controls['controls'][0]['release'])
+            with patch.object(guest, '_binary', return_value=manifest):
+                admission = trial.admission(job, initial, launch)
+            demo = {k: admission[k] for k in ('binary_sha256', 'product_sha256', 'manifest_sha256',
+                                               'config', 'version')}
+
+            def verify(result=controls, receipt=demo, expected=manifest, cleaned=True):
+                return runner.verify_trial(client, result, receipt, manifest_sha256=expected, trial_cleaned=cleaned)
+
+            self.assertEqual(verify(), demo['version'])
+            for key in demo['version']:
+                with self.subTest(client=client, changed=key), self.assertRaises(ValueError):
+                    verify(receipt=dict(demo, version=dict(demo['version'], **{key: '7'*64})))
+            for key in ('binary_sha256', 'product_sha256', 'manifest_sha256'):
+                with self.assertRaises(ValueError):
+                    verify(receipt=dict(demo, **{key: '8'*64}))
+            for key, value in (('requests', 1), ('max_tokens', 8192), ('timeout_ms', 119999)):
+                with self.assertRaises(ValueError):
+                    verify(receipt=dict(demo, config=dict(demo['config'], **{key: value})))
+            with self.assertRaises(ValueError):
+                verify(expected='9'*64)
+            with self.assertRaises(ValueError):
+                verify(cleaned=False)
+            with self.assertRaises(ValueError):
+                verify(result=dict(controls, cleaned=False))
+            with self.assertRaises(ValueError):
+                verify(result=dict(controls, controls=controls['controls'][:-1]))
+            with self.assertRaises(ValueError):
+                verify(result=dict(controls, controls=[*controls['controls'][:2],
+                                                       dict(controls['controls'][2], blocked=False)]))
