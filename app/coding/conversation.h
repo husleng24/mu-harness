@@ -27,8 +27,9 @@ typedef struct {
  * A known offline receipt requires an explicit grant before metered work.
  * A pending plan without an explicitly accepted revision loses effect grants.
  * The accepted plan supplies guidance, never permissions. Returns zero if
- * exhausted, no receipt is provided or a one-shot lease is supplied or
- * required, leaving both outputs unchanged. No provider or workspace I/O. */
+ * exhausted, missing a receipt or given one-shot options (repository lease,
+ * check supervisor or isolated output). Both outputs remain unchanged on
+ * failure. No provider or workspace I/O. */
 int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu_plan_t *accepted,
                             mu_task_options_t *instance);
 /** Like mu_conversation_open with explicit history or delegation bindings.

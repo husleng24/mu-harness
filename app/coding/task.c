@@ -31,37 +31,49 @@ mu_task_options_t mu_task_options_defaults(void)
     o.provider = "codex"; o.steps = 8; o.command_timeout_ms = 120000;
     return o;
 }
-/* Both CLI parsing and direct task construction must reject a restricted
- * request that would also expose an unrestricted execution path. */
-int mu_task_repository_deadline(const mu_task_options_t *o, int full_build)
+/* A restricted execution path must be the only path available. */
+static int foreground_only(const mu_task_options_t *o)
 {
-    const mu_candidate_config_t *c = &o->candidate;
-    return !o->check_fd && !c->output && !c->destination && !c->reference && o->allow_read &&
-        (!!o->scope.exec == !!o->scope.write) &&
-        !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config && !o->scope.delegate &&
-        !o->parallel && !o->worktrees && !o->include_path && !o->skill && !o->scope.project_skills && !o->scope.skills_dir &&
+    return !o->plan && !o->jobs && !o->scope.jobs && !o->mcp_config && !o->scope.mcp &&
+        !o->scope.delegate && !o->parallel;
+}
+
+static int has_candidate(const mu_candidate_config_t *c)
+{
+    return c->output || c->destination || c->reference;
+}
+
+int mu_task_repository_compatible(const mu_task_options_t *o, int full_build)
+{
+    return foreground_only(o) && !o->check_fd && !has_candidate(&o->candidate) &&
+        o->allow_read && (!!o->scope.exec == !!o->scope.write) &&
+        !o->worktrees && !o->include_path && !o->skill && !o->scope.project_skills && !o->scope.skills_dir &&
         !o->scope.evidence && !o->scope.changes &&
         o->command_timeout_ms && o->command_timeout_ms <= (full_build ? 180000u : 30000u);
 }
-int mu_task_repository_scope(const mu_task_options_t *o)
-{
-    return mu_task_repository_deadline(o, mu_runtime_build(o->runtime));
-}
+
 int mu_task_candidate_scope(const mu_task_options_t *o)
 {
     const mu_candidate_config_t *c = &o->candidate;
-    if (o->require_runtime && !o->runtime) return 0;
-    if (o->check_fd)
-        return o->check_fd >= 3 && !o->runtime && !c->output && !c->destination && !c->reference &&
-            o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp && !o->mcp_config &&
-            !o->scope.delegate && !o->parallel && !o->worktrees;
-    if (o->runtime) return mu_task_repository_scope(o) &&
-        mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, o->scope.write);
-    if (!c->output) return !c->destination && !c->reference;
-    if (!mu_candidate_valid(c) || (c->destination && !o->scope.write)) return 0;
-    return o->scope.exec && !o->plan && !o->jobs && !o->scope.jobs && !o->scope.mcp &&
-        !o->mcp_config && !o->scope.delegate && !o->parallel && !o->scope.project_skills && !o->scope.skills_dir;
+    if (o->runtime)
+        return mu_task_repository_compatible(o, mu_runtime_build(o->runtime)) &&
+            mu_runtime_matches(o->runtime, o->workspace, o->workspace_id, o->scope.write);
+    if (o->require_runtime) return 0;
+    if (!o->check_fd && !has_candidate(c)) return 1;
+    if (!foreground_only(o) || !o->scope.exec) return 0;
+    if (o->check_fd) return o->check_fd >= 3 && !has_candidate(c) && !o->worktrees;
+    return !o->scope.project_skills && !o->scope.skills_dir && mu_candidate_valid(c) &&
+        (!c->destination || o->scope.write);
 }
+
+const char *mu_task_turn_restriction(const mu_task_options_t *o)
+{
+    if (o->check_fd) return "Check supervisor requires a one-shot task";
+    if (o->runtime || o->require_runtime) return "Repository runtime requires a one-shot task";
+    if (has_candidate(&o->candidate)) return "Isolated output requires a one-shot task";
+    return NULL;
+}
+
 /* The provider may retain its instructions through a failed close. Compose
  * immutable literals, not a stack buffer or text selected by the workspace. */
 #define TASK_POLICY \
@@ -223,7 +235,9 @@ static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_tur
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return MU_CONTEXT_ERROR; }
     if (config->user_attachment.size) { *error = "Supply attachments through the turn"; return MU_CONTEXT_ERROR; }
     if (!mu_task_candidate_scope(options)) {
-        *error = (options->runtime || options->require_runtime) ? "Incompatible repository task options" : "Incompatible isolated output options";
+        if (options->runtime || options->require_runtime) *error = "Incompatible repository task options";
+        else if (options->check_fd) *error = "Incompatible check supervisor options";
+        else *error = "Incompatible isolated output options";
         return MU_CONTEXT_ERROR;
     }
     *error = "Cannot allocate task resources";
@@ -294,18 +308,13 @@ failed:
 mu_context_result_t mu_task_open_turn(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
 {
-    if (options->check_fd || options->candidate.output || options->runtime || options->require_runtime) {
-        *task = NULL;
-        *error = options->check_fd ? "Check supervisor requires a one-shot task" :
-            (options->runtime || options->require_runtime) ? "Repository runtime requires a one-shot task" : "Isolated output requires a one-shot task";
-        return MU_CONTEXT_ERROR;
-    }
-    {
-        mu_task_t *t;
-        mu_context_result_t rc = prepare_task(options, turn, config, &t, error);
-        *task = NULL;
-        return rc == MU_CONTEXT_OK ? open_view(t, task, error) : rc;
-    }
+    mu_task_t *t;
+    mu_context_result_t rc;
+    *task = NULL;
+    *error = mu_task_turn_restriction(options);
+    if (*error) return MU_CONTEXT_ERROR;
+    rc = prepare_task(options, turn, config, &t, error);
+    return rc == MU_CONTEXT_OK ? open_view(t, task, error) : rc;
 }
 mu_context_result_t mu_task_open(const mu_task_options_t *options,
     const mu_host_config_t *config, mu_task_t **task, const char **error)

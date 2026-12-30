@@ -587,7 +587,6 @@ static int write_turn(void *context, size_t run, const mu_journal_entry_t *entry
         }
     }
     if (ok) ok = mu_db_record_delta(s, &e, &added);
-    if (ok) ok = mu_db_receipt_write(s, next.ref.session, user ? NULL : &e);
     if (!ok && s->quota) h->failure = full;
     if (!ok && s->blocked_request) h->failure = "Reconcile pending effects in /sessions before writing or executing";
     if (e.phase == MU_JOURNAL_PUBLISHED) published = e.records.count;

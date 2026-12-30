@@ -130,7 +130,7 @@ int mu_repository_command(int argc, char **argv, int tui, const volatile sig_ato
         strcmp(t->provider, "stdio") || run.directory || run.recall || run.track || run.actual ||
         run.activity || run.diff || strcmp(run.mode, "decision") || t->plan || t->snapshots) goto invalid;
     if (!t->scope.exec) t->command_timeout_ms = 30000;
-    if (!mu_task_repository_deadline(t, full)) goto invalid;
+    if (!mu_task_repository_compatible(t, full)) goto invalid;
     if (!show("runtime=restricted backend=linux lease=one-shot\n")) return 1;
     n = snprintf(script, sizeof(script), "%s/client.py", argv[1]);
     if (n < 0 || (size_t)n >= sizeof(script) || access(script, R_OK) || !external_controller(script, t->workspace)) {

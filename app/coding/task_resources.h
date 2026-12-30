@@ -14,12 +14,12 @@ typedef struct {
     mu_mcp_t *mcp; /**< Optional service configuration, not launch authority. */
 } mu_task_resources_t;
 
-/** Validate the requested authority and deadline before copying inputs.
- * Does not admit a lease or check a workspace identity. */
-int mu_task_repository_scope(const mu_task_options_t *options);
-/** Same pre-admission check with an explicit manifest profile before a
- * lease exists. A bound lease is independently checked on task open. */
-int mu_task_repository_deadline(const mu_task_options_t *options, int full_build);
+/** Validate repository authority and the manifest deadline before copying
+ * inputs. Task open independently verifies the bound lease and workspace. */
+int mu_task_repository_compatible(const mu_task_options_t *options, int full_build);
+/** Return a static diagnostic for one-shot options, or NULL for a turn.
+ * Check before funding a conversation, allocating resources or binding history. */
+const char *mu_task_turn_restriction(const mu_task_options_t *options);
 
 /** Internal one-shot admission for Submission. As mu_task_open, optionally
  * bind the fresh decision descriptor used by mu_task_run. No external

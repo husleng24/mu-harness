@@ -200,33 +200,20 @@ static int deliver(mu_submission_t *s, const mu_approval_t *approval, const char
     return *approval->cancel ? 130 : 1;
 }
 
-/* Only a committed main-model failure belongs to this dispatch. In
- * particular, a preflight failure can leave the previous HTTP status in
- * the provider. A review hint neither retries nor renews a grant. */
-static int interruption(const mu_submission_result_t *r, const mu_record_t *last,
+static int interruption(const mu_submission_t *task, const mu_record_t *last,
                         mu_provider_report_t report, const mu_run_options_t *cli, int shown)
 {
-    const mu_host_result_t *run = &r->session.main;
+    const mu_submission_result_t *r = mu_submission_result(task);
     size_t dispatch = r->session.main_dispatches;
-    const char *stage = report.failure_code ? report.failure_code(last->data.decision.text) : "unknown";
-    int attempted = dispatch && report.attempts == dispatch;
-    int no_attempt = dispatch && report.attempts == dispatch - 1;
-    int unsent = no_attempt && !strcmp(stage, "unsent");
-    int local = unsent || (no_attempt && (!strcmp(stage, "request") ||
-                !strcmp(stage, "request_capacity") || !strcmp(stage, "http_budget")));
-    int review = (unsent || (attempted && report.status == 500 && !strcmp(stage, "http"))) &&
-        shown && r->run && !cli->parent && !r->incomplete && !r->cancelled && !r->archive_error &&
-        !r->pending_unknown && !r->pending.run && !r->receipt->live && !r->receipt->budget.held &&
-        r->session.error == MU_SESSION_OK && run->kind == MU_HOST_KERNEL_FINISH &&
-        run->has_finish && run->finish == MU_MODEL_FAILURE && !run->pending.count;
+    mu_provider_failure_t failure = mu_provider_failure(report, dispatch, last->data.decision.text);
+    int review = shown && mu_submission_can_review(task, failure.unsent, failure.rejection);
     char line[512], status[8] = "unknown";
     int n;
-    if (attempted && report.status >= 100 && report.status <= 599)
-        (void)snprintf(status, sizeof(status), "%ld", report.status);
+    if (failure.status) (void)snprintf(status, sizeof(status), "%ld", failure.status);
     n = snprintf(line, sizeof(line),
         "model_interruption run=%zu request=%zu dispatch=%zu stage=%s http=%s status=%s "
         "usage=%s decision=failure actions=none next=%s\n",
-        r->run, last->request_id, dispatch, stage, attempted ? "attempted" : local ? "not_sent" : "unknown",
+        r->run, last->request_id, dispatch, failure.stage, failure.http,
         status, last->data.decision.usage.known ? "reported" : "unknown", review ? "review" : "stop");
     if (n <= 0 || (size_t)n >= sizeof(line) || !say(stderr, line)) return 0;
     if (!r->run)
@@ -243,10 +230,11 @@ static int interruption(const mu_submission_result_t *r, const mu_record_t *last
 
 /* Show metadata, not private reasoning, task text, arguments or file contents.
  * Local reports, action previews and the final answer have separate channels. */
-static int show_run(const mu_run_options_t *cli, const mu_submission_result_t *r,
+static int show_run(const mu_run_options_t *cli, const mu_submission_t *task,
                     const mu_provider_t *provider, const mu_provider_t *summary,
                     const volatile sig_atomic_t *cancel)
 {
+    const mu_submission_result_t *r = mu_submission_result(task);
     const mu_session_result_t *session = &r->session;
     const mu_host_result_t *run = &session->main;
     mu_provider_report_t report = mu_provider_report(provider);
@@ -333,7 +321,7 @@ static int show_run(const mu_run_options_t *cli, const mu_submission_result_t *r
         const mu_record_t *last = &run->context.records[run->context.count - 1];
         if (last->kind == MU_RECORD_DECISION) {
             if (last->data.decision.kind == MU_DECISION_FAILURE &&
-                !interruption(r, last, report, cli, shown && !*cancel)) return 0;
+                !interruption(task, last, report, cli, shown && !*cancel)) return 0;
             if (!r->archive_error && session->error != MU_SESSION_ARCHIVE && !answer(last->data.decision.text)) return 0;
         }
     }
@@ -398,7 +386,7 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
         if (r->settlement) diagnostic(r->settlement);
         if (r->scope.mcp) diagnostic("MCP unavailable. No inference sent.");
         if (r->cancelled) result = 130;
-    } else if (show_run(&cli, r, model.owner, summary.owner, cancel)) {
+    } else if (show_run(&cli, task, model.owner, summary.owner, cancel)) {
         if (r->cancelled || (r->isolated_output && *cancel)) {
             if (r->session.main.has_finish && r->session.main.finish == MU_COMPLETED)
                 diagnostic("Finalization cancelled; required checks or reports may be missing.");

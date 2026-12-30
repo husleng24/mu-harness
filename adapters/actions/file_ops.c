@@ -541,8 +541,9 @@ done:
 }
 
 static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                   const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
+                   const mu_cancel_t *cancel, mu_tool_output_t *out, const mu_local_scope_t *scope)
 {
+    mu_changes_t *changes = scope->changes;
     mutation_t m = {0};
     mu_target_t target = {.parent=-1, .fd=-1, .inspected=-1};
     mu_replacement_t result;
@@ -623,15 +624,20 @@ release:
     release_review(&files->review);
     free(change); free(next); mu_json_close(&m.json);
     if (n < 0) return 1;
+    /* A match conflict exits before publication. Never infer this from a
+     * generic failed write, a path, or the text of the observation. */
+    if (conflict && result.error && !result.applied && !result.pending &&
+        !result.cleanup_error && scope->receipt && scope->receipt->edit_attempt == request->id)
+        scope->receipt->conflict_request = request->id;
     out->status = result.error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;
     out->output = (mu_bytes_t){ (const unsigned char *)files->output, (size_t)n };
     return 0;
 }
 
 int mu_files_execute(mu_files_t *files, mu_local_operation_t operation, const mu_request_t *request,
-                     const mu_cancel_t *cancel, mu_tool_output_t *out, mu_changes_t *changes)
+                     const mu_cancel_t *cancel, mu_tool_output_t *out, const mu_local_scope_t *scope)
 {
     if (operation == MU_LOCAL_FIND || operation == MU_LOCAL_SEARCH)
         return mu_discovery_execute(files->env, operation, request, cancel, files->output, out);
-    return mutate(files, operation, request, cancel, out, changes);
+    return mutate(files, operation, request, cancel, out, scope);
 }

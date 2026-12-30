@@ -361,8 +361,7 @@ int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
     if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
         !latest(s, parent) || (parent && !mu_db_receipt_load(s, 1, r)) || r->live ||
         !mu_budget_add(&r->budget, extra)) return 1;
-    r->is_check = NULL;
-    r->checked_request = 0;
+    mu_receipt_reset_attempt(r);
     s->receipt = r;
     return 0;
 }
@@ -387,14 +386,14 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
 {
     const mu_request_t *r = e->request;
     const char *kind = "model";
-    int action = r->kind == MU_ACTION_REQUEST;
+    int action = r->kind == MU_ACTION_REQUEST, reader = 0;
     sqlite3_stmt *q;
     if (!reserve_pages(s, e->max_records, e->max_bytes)) return 0;
     if (action) {
         mu_bytes_t name = r->data.action.action.name;
-        if (s->is_reader ? s->is_reader(name) == 1 :
-            (s->read_only && strlen(s->read_only) == name.size && !memcmp(s->read_only, name.data, name.size)))
-            kind = "read";
+        reader = s->is_reader ? s->is_reader(name) == 1 :
+            (s->read_only && strlen(s->read_only) == name.size && !memcmp(s->read_only, name.data, name.size));
+        if (reader) kind = "read";
         else {
             sqlite3_int64 pending;
             size_t other;
@@ -407,7 +406,7 @@ static int attempt(mu_store_t *s, const mu_journal_entry_t *e)
     q = prepare(s, "INSERT INTO attempts(run,stream,request,first_idx,kind,model,action) VALUES(?,?,?,?,?,?,?)");
     return changed(s, q, q && number(q, 1, s->run) && number(q, 2, e->stream) && number(q, 3, r->id) &&
         number(q, 4, e->first) && text(q, 5, kind) && (!action || (number(q, 6, r->data.action.model_request_id) &&
-        number(q, 7, r->data.action.action.id))), 1);
+        number(q, 7, r->data.action.action.id))), 1) && mu_db_receipt_attempt(s, e, reader);
 }
 
 static int store_record(mu_store_t *s, const mu_journal_entry_t *e, size_t i, int publish)
@@ -461,18 +460,12 @@ static int proposal_matches(mu_store_t *s, const mu_journal_entry_t *e, size_t m
 
 /* USER, steering and local refusals have no external attempt. Every other
  * published delta must match the whole observed batch in this durable turn. */
-static int turn_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
+static int strict_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
 {
     const mu_record_t *r = e->records.records;
     sqlite3_stmt *q;
     size_t i;
     int rc, ok, publish = 0;
-    if (e->phase == MU_JOURNAL_ATTEMPT) {
-        const mu_request_t *request = e->request;
-        if (request->kind == MU_ACTION_REQUEST && !proposal_matches(s, e, request->data.action.model_request_id,
-            request->data.action.action.id, &request->data.action.action)) return 0;
-        return attempt(s, e);
-    }
     if (r->kind == MU_RECORD_USER || r->kind == MU_RECORD_STEERING) {
         if (e->phase != MU_JOURNAL_PUBLISHED || e->records.count != 1 || !reserve_pages(s, 1, r->data.user.size) ||
             ((r->kind == MU_RECORD_USER) != (r->request_id == 0))) return 0;
@@ -506,15 +499,10 @@ static int turn_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *insert
     return 1;
 }
 
-int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
+static int ordinary_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
 {
     size_t i;
     sqlite3_stmt *q;
-    if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
-    /* Both kinds of isolated failure require an exact published proposal,
-     * attempt and staged payload before the receipt can settle the effect. */
-    if (s->multi || s->disposable || s->is_check) return turn_delta(s, e, inserted);
-    if (e->phase == MU_JOURNAL_ATTEMPT) return attempt(s, e);
     if (e->phase == MU_JOURNAL_PUBLISHED && e->first) {
         const mu_record_t *r = e->records.records;
         /* A local validation/permission rejection has no external ATTEMPT.
@@ -535,6 +523,29 @@ int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inser
     return 1;
 }
 
+/* Keep each journal delta and its receipt together in the caller's
+ * transaction. Settling an error requires exact proposal and payload
+ * matching before publication. */
+int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
+{
+    int strict = s->multi || s->disposable || s->classify;
+    if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
+    if (e->phase == MU_JOURNAL_ATTEMPT) {
+        const mu_request_t *request = e->request;
+        if (strict && request->kind == MU_ACTION_REQUEST && !proposal_matches(s, e,
+            request->data.action.model_request_id, request->data.action.action.id,
+            &request->data.action.action)) return 0;
+        return attempt(s, e);
+    }
+    if (strict) {
+        if (!strict_delta(s, e, inserted)) return 0;
+    } else if (!ordinary_delta(s, e, inserted)) return 0;
+    /* The first user record opens a durable turn and saves its task state. */
+    if (s->multi && e->records.records->kind == MU_RECORD_USER)
+        return mu_db_receipt_write(s, s->task, NULL);
+    return mu_db_receipt_write(s, s->task, e);
+}
+
 static int write_entry(void *context, const mu_journal_entry_t *e)
 {
     mu_store_t *s = context;
@@ -543,7 +554,7 @@ static int write_entry(void *context, const mu_journal_entry_t *e)
     if (!execute(s, "BEGIN IMMEDIATE")) { s->failed = 1; return 1; }
     /* Auxiliary COMPLETE precedes policy validation. Hand off only the exact
      * text activated by a later committed main decision, in its transaction. */
-    int ok = mu_db_record_delta(s, e, NULL) && mu_db_receipt_write(s, 1, e);
+    int ok = mu_db_record_delta(s, e, NULL);
     if (ok && !e->stream && e->phase == MU_JOURNAL_PUBLISHED && e->generation != s->generation) {
         sqlite3_stmt *q = prepare(s, "UPDATE runs SET generation=?,summary=? WHERE id=? AND generation=?");
         ok = changed(s, q, q && number(q, 1, e->generation) && (!e->summary.size || mu_db_payload(q, 2, e->summary)) &&
@@ -644,15 +655,8 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     int ok;
     if (!s || !*s->scope || s->failed || s->run || s->recalling || !goal || !journal || !run ||
         (read_only_tool && (!*read_only_tool || strlen(read_only_tool) > TEXT_LIMIT)) ||
-        (s->receipt && s->receipt->is_check && (s->multi || s->disposable)) ||
         !execute(s, "BEGIN IMMEDIATE")) return 1;
-    /* Fix the validation path before the first delta. A later callback
-     * cannot enable settlement for a run that skipped proposal checks. */
-    if (s->receipt) {
-        s->is_check = s->receipt->is_check;
-        s->receipt->is_check = NULL;
-        s->receipt->checked_request = 0;
-    }
+    if (s->receipt) mu_receipt_reset_attempt(s->receipt);
     if (read_only_tool) s->read_only = strdup(read_only_tool);
     q = prepare(s, "INSERT INTO runs(parent,scope,goal) VALUES(?,?,?)");
     ok = changed(s, q, q && (!read_only_tool || s->read_only) && latest(s, parent) && number(q, 1, parent) &&
@@ -669,8 +673,17 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
 int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
     int (*is_reader)(mu_bytes_t name), mu_host_journal_t *journal, size_t *run)
 {
+    return mu_store_start_task(s, parent, goal, is_reader, NULL, journal, run);
+}
+
+int mu_store_start_task(mu_store_t *s, size_t parent, const char *goal,
+    int (*is_reader)(mu_bytes_t), mu_store_effect_t (*classify)(mu_bytes_t),
+    mu_host_journal_t *journal, size_t *run)
+{
+    if (classify && (!s || !s->receipt || s->multi || s->disposable)) return 1;
     if (mu_store_start(s, parent, goal, NULL, journal, run)) return 1;
     s->is_reader = is_reader;
+    s->classify = classify;
     return 0;
 }
 

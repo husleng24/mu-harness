@@ -28,9 +28,7 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     size_t uncertain, gap;
     *b = (mu_budget_t){0};
     out->known = out->uncertain = 0;
-    out->confined_request = 0;
-    out->is_check = NULL;
-    out->checked_request = 0;
+    mu_receipt_reset_attempt(out);
     out->gap = 1; out->live = out->planning = 0; out->resources[0] = 0;
     if (!s->receipts) return 1;
     q = prepare(s, "SELECT granted,charged,held,http,live,uncertain,gap,snapshot,resources,planning FROM task_state WHERE task=?");
@@ -147,10 +145,13 @@ static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e)
     const char *kind;
     sqlite3_stmt *q;
     if (s->multi || e->stream || !e->first || r->data.observation.status != MU_ACTION_ERROR) return 0;
-    if (receipt->checked_request) {
-        if (!s->is_check || s->disposable || receipt->confined_request ||
-            r->request_id != receipt->checked_request || r->request_id != s->check_attempt) return 0;
-        kind = "checked";
+    if (receipt->checked_request || receipt->conflict_request) {
+        if (receipt->confined_request || r->request_id != s->eligible_request) return 0;
+        if (s->eligible == MU_STORE_EDIT && !receipt->checked_request &&
+            r->request_id == receipt->conflict_request) kind = "conflict";
+        else if (s->eligible == MU_STORE_CHECK && !receipt->conflict_request &&
+                 r->request_id == receipt->checked_request) kind = "checked";
+        else return 0;
     } else {
         if (!s->disposable || r->request_id != receipt->confined_request) return 0;
         kind = "confined";
@@ -160,6 +161,31 @@ static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e)
     return changed(s, q, q && number(q, 1, s->run) && number(q, 2, r->request_id) && number(q, 3, e->first) &&
         number(q, 4, r->data.observation.model_request_id) && number(q, 5, r->data.observation.action_id) &&
         sqlite3_bind_text(q, 6, kind, -1, SQLITE_STATIC) == SQLITE_OK, 1);
+}
+
+/* Use the classification that admitted the attempt. A read cannot create
+ * uncertainty, and it must leave any earlier unresolved effect intact. */
+int mu_db_receipt_attempt(mu_store_t *s, const mu_journal_entry_t *e, int reader)
+{
+    mu_receipt_t *r = s->receipt;
+    if (!r) return 1;
+    mu_receipt_reset_attempt(r);
+    s->eligible = MU_STORE_EFFECT;
+    s->eligible_request = 0;
+    if (reader) return 1;
+    if (e->request->kind == MU_MODEL_REQUEST) {
+        if (!r->budget.granted) return 1;
+        if (!mu_budget_left(r->budget)) return 0;
+        ++r->budget.charged;
+    } else {
+        if (s->classify && !e->stream) {
+            s->eligible = s->classify(e->request->data.action.action.name);
+            s->eligible_request = e->request->id;
+            if (s->eligible == MU_STORE_EDIT) r->edit_attempt = s->eligible_request;
+        }
+        r->uncertain = 1;
+    }
+    return save(s, s->task, r, 0);
 }
 
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
@@ -175,32 +201,21 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
         ok = q && number(q, 1, task) && sqlite3_step(q) == SQLITE_DONE;
         return sqlite3_finalize(q) == SQLITE_OK && ok;
     }
-    if (e && e->phase == MU_JOURNAL_ATTEMPT) {
-        r->confined_request = 0;
-        r->checked_request = 0;
-        s->check_attempt = s->is_check && !e->stream && e->request->kind == MU_ACTION_REQUEST &&
-            s->is_check(e->request->data.action.action.name) == 1 ? e->request->id : 0;
-        if (e->request->kind == MU_MODEL_REQUEST) {
-            if (!r->budget.granted) return 1;
-            if (!mu_budget_left(r->budget)) return 0;
-            ++r->budget.charged;
-        } else {
-            if (s->is_reader && s->is_reader(e->request->data.action.action.name) == 1) return 1;
-            r->uncertain = 1;
-        }
-        return save(s, task, r, 0);
-    }
     if (e) {
         const mu_record_t *record = e->records.records;
         /* The adapter must already have supplied evidence for this attempt
          * when its observation arrives. Late claims cannot promote old rows. */
         if (e->phase == MU_JOURNAL_OBSERVED && (e->stream || record->kind != MU_RECORD_OBSERVATION ||
-            record->request_id != r->checked_request)) s->check_attempt = 0;
+            record->request_id != s->eligible_request ||
+            (s->eligible == MU_STORE_CHECK && record->request_id != r->checked_request) ||
+            (s->eligible == MU_STORE_EDIT && record->request_id != r->conflict_request)))
+            s->eligible_request = 0;
         if (record->kind != MU_RECORD_OBSERVATION) return 1;
         if (e->phase == MU_JOURNAL_PUBLISHED) {
-            if (r->confined_request || r->checked_request) {
+            if (r->confined_request || r->checked_request || r->conflict_request) {
                 if (!r->uncertain || !settle_failure(s, e)) return 0;
-                r->confined_request = r->checked_request = s->check_attempt = 0;
+                mu_receipt_reset_attempt(r);
+                s->eligible_request = 0;
             } else if (record->data.observation.status != MU_ACTION_OK || !r->uncertain) return 1;
             /* Reads following an interrupted effect must not clear it. */
             sqlite3_stmt *q = prepare(s, "SELECT EXISTS(SELECT 1 FROM attempts a WHERE " UNRESOLVED ")");
