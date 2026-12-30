@@ -3,6 +3,9 @@ import socket
 import struct
 import time
 
+TOKEN_BYTES = 16
+OUTPUT_LIMIT = 65536
+
 
 def confirm(channel, packet, *, identity, timeout_ms, cwd, command, version, current, isolated):
     """Handle one packet against an independently approved, single-use check.
@@ -18,7 +21,7 @@ def confirm(channel, packet, *, identity, timeout_ms, cwd, command, version, cur
     deadline = time.monotonic() + timeout_ms / 1000
     argv = ["/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--", command]
     fields = ["mu-check-1", *map(str, identity), str(timeout_ms), cwd, *argv, ""]
-    if any("\0" in field for field in fields) or packet[16:] != "\0".join(fields).encode():
+    if any("\0" in field for field in fields) or packet[TOKEN_BYTES:] != "\0".join(fields).encode():
         raise ValueError("check does not match approval")
     if not version or current() != version or time.monotonic() >= deadline:
         raise ValueError("stale check input")
@@ -26,11 +29,11 @@ def confirm(channel, packet, *, identity, timeout_ms, cwd, command, version, cur
         code, out, err = result
     if type(code) is not int or not 0 <= code <= 255 or not isinstance(out, bytes) or not isinstance(err, bytes):
         raise ValueError("unconfirmed check exit")
-    if len(out) + len(err) > 65536:
+    if len(out) + len(err) > OUTPUT_LIMIT:
         raise ValueError("oversized check output")
     # Do not acknowledge a normal exit until teardown has also succeeded.
     if current() != version or time.monotonic() >= deadline:
         raise ValueError("stale check result")
-    reply = packet[:16] + b"CLEAN" + struct.pack("!BII", code, len(out), len(err)) + out + err
+    reply = packet[:TOKEN_BYTES] + b"CLEAN" + struct.pack("!BII", code, len(out), len(err)) + out + err
     if channel.send(reply, socket.MSG_DONTWAIT) != len(reply):
         raise OSError("incomplete check response")

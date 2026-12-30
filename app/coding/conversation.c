@@ -27,7 +27,7 @@ int mu_conversation_prepare(const mu_task_options_t *task, int metered, const mu
 {
     mu_task_options_t o = *task;
     mu_budget_t budget;
-    if (!o.receipt || o.runtime || o.require_runtime) return 0;
+    if (!o.receipt || mu_task_turn_restriction(&o)) return 0;
     budget = o.receipt->budget;
     /* Funding belongs to the task, even if planning removes delegation. */
     if (metered || o.parallel || budget.granted) {
@@ -106,9 +106,8 @@ mu_conversation_t *mu_conversation_start(const mu_task_options_t *options, const
     mu_task_options_t selected;
 #endif
     if (!options->allow_read) { *error = "Workspace read/send consent required"; return NULL; }
-    if (options->runtime || options->require_runtime || options->candidate.output || !mu_task_candidate_scope(options)) {
-        *error = "Restricted candidates require a one-shot task"; return NULL;
-    }
+    *error = mu_task_turn_restriction(options);
+    if (*error) return NULL;
     if (binding->revision && !binding->history) { *error = "Missing selected history"; return NULL; }
     if (binding->history) {
 #ifdef MU_WITH_STORE

@@ -111,7 +111,6 @@ static const char *load_history(mu_submission_t *s, mu_task_context_t *context)
             if (error) return error;
         }
         if (mu_store_fund(s->store, o->parent, o->task.requests, r)) return store_error;
-        r->is_check = o->task.check_fd ? check_tool : NULL;
         if (r->planning && !o->task.plan)
             return "Read-only plan. Continue with --plan or start a separate task. No inference sent.";
         if (o->task.plan) {
@@ -145,6 +144,19 @@ const char *mu_submission_instructions(const mu_run_options_t *o)
     return o->task.plan ? mu_task_plan_policy() : mu_task_policy(&o->memory);
 }
 
+int mu_run_scope_compatible(const mu_run_options_t *o)
+{
+    const mu_task_options_t *t = &o->task;
+    if ((o->parent || t->snapshots || t->check_fd) && !o->directory) return 0;
+    if (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) return 0;
+    if (t->candidate.output && (o->directory || o->recall)) return 0;
+    if ((o->repository || t->runtime) && (o->recall || o->parent)) return 0;
+    if (o->repository)
+        return !t->runtime && !t->workspace && !t->workspace_id &&
+            mu_task_repository_compatible(t, o->repository->full_build);
+    return mu_task_candidate_scope(t);
+}
+
 static const char *configure(mu_submission_t *s)
 {
     mu_run_options_t *o = &s->selection;
@@ -152,14 +164,7 @@ static const char *configure(mu_submission_t *s)
     mu_session_config_t *c = &s->config;
     if (!t->text || !*t->text || !t->requests || !t->steps || !t->allow_read ||
         t->scope.evidence || t->scope.jobs || t->scope.mcp || t->scope.delegate || t->scope.changes ||
-        t->scope.receipt || t->receipt ||
-        (o->repository ? (t->runtime || t->workspace || t->workspace_id ||
-                          !mu_task_repository_deadline(t, o->repository->full_build))
-                       : !mu_task_candidate_scope(t)) ||
-        (o->recall && (!o->key || !o->version || o->directory || t->scope.write || t->scope.exec)) ||
-        ((o->parent || t->snapshots || t->check_fd) && !o->directory) ||
-        (t->candidate.output && (o->directory || o->recall)) ||
-        ((o->repository || t->runtime) && (o->recall || o->parent)) || !mu_memory_options_valid(&o->memory))
+        t->scope.receipt || t->receipt || !mu_run_scope_compatible(o) || !mu_memory_options_valid(&o->memory))
         return "Invalid coding submission";
 #ifndef MU_WITH_STORE
     if (o->directory || o->recall) return "History unavailable in this build";
@@ -261,6 +266,23 @@ const char *mu_submission_open(const mu_run_options_t *options, const mu_submiss
 
 const mu_submission_result_t *mu_submission_result(const mu_submission_t *s) { return s->sealed ? NULL : &s->result; }
 
+int mu_submission_can_review(const mu_submission_t *s, int unsent, long rejection)
+{
+    const mu_submission_result_t *r = mu_submission_result(s);
+    const mu_host_result_t *run;
+    const mu_record_t *last;
+    if (unsent ? rejection != 0 : rejection != 500) return 0;
+    if (!r || !r->run || s->selection.parent || r->incomplete || r->cancelled || r->archive_error ||
+        r->pending_unknown || r->pending.run || r->receipt->live || r->receipt->budget.held) return 0;
+    if (!r->dispatched || r->api != MU_OK || !r->session.has_main || r->session.error != MU_SESSION_OK) return 0;
+    run = &r->session.main;
+    if (run->kind != MU_HOST_KERNEL_FINISH || !run->has_finish || run->finish != MU_MODEL_FAILURE ||
+        run->pending.count || !run->context.count) return 0;
+    last = &run->context.records[run->context.count - 1];
+    return last->request_id == run->request_id && last->kind == MU_RECORD_DECISION &&
+        last->data.decision.kind == MU_DECISION_FAILURE;
+}
+
 static const char *begin(mu_submission_t *s)
 {
     mu_submission_result_t *r = &s->result;
@@ -275,8 +297,9 @@ static const char *begin(mu_submission_t *s)
     if (stopped(s)) return "Submission cancelled before dispatch";
 #ifdef MU_WITH_STORE
     if (s->selection.directory) {
-        if (mu_store_start_classified(s->store, s->selection.parent, s->selection.task.text,
-                                      mu_local_is_reader, &s->journal, &r->run)) return store_error;
+        if (mu_store_start_task(s->store, s->selection.parent, s->selection.task.text,
+                                mu_local_is_reader, s->selection.task.check_fd ? check_tool : NULL,
+                                &s->journal, &r->run)) return store_error;
         r->journal = s->config.host.journal = &s->journal;
     }
 #endif

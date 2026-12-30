@@ -48,8 +48,9 @@ typedef struct {
 } mu_task_options_t;
 /** @return Shared defaults; no request allowance, workspace, task, model or permissions. */
 mu_task_options_t mu_task_options_defaults(void);
-/** Nonzero if a proposed one-shot candidate configuration and the task's
- * authority are compatible. No I/O, resource allocation or grants. */
+/** Nonzero if the selected execution mode (ordinary, repository, supervised
+ * check or isolated output) is compatible with the task's authority.
+ * No I/O, resource allocation or grants. */
 int mu_task_candidate_scope(const mu_task_options_t *options);
 /** Return an exact read-only configuration for planning. Keeps only
  * authorized reads, search, skills, local reports and the shared budget. */

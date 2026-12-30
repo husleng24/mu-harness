@@ -18,22 +18,24 @@
 static int cancelled(void *ctx) { (void)ctx; return 1; }
 
 #ifdef __linux__
-typedef struct { int fd, cancel, received; } peer_t;
+typedef struct { int fd, cancel; size_t received, oversized; } peer_t;
 
 /* Service the private socket from the poll callback so that cancellation
  * is deterministic even when a complete response is already queued. */
 static int check_pending(void *context)
 {
     peer_t *peer = context;
-    unsigned char packet[30 + 65536];
-    ssize_t n = recv(peer->fd, packet, sizeof(packet), MSG_DONTWAIT);
+    unsigned char packet[30 + 65536 + 1];
+    size_t size = 30 + 65536 + peer->oversized;
+    ssize_t n = recv(peer->fd, packet, sizeof(packet), MSG_DONTWAIT | MSG_TRUNC);
     if (n < 0) { CHECK(errno == EAGAIN); return 0; }
     CHECK(!peer->received && n > 16);
-    peer->received = 1;
+    peer->received = (size_t)n;
     memcpy(packet + 16, "CLEAN\007\0\0\0\0\0\1\0\0", 14);
-    memset(packet + 30, 'a', 65536);
-    memcpy(packet + sizeof(packet) - 4, "FAIL", 4);
-    CHECK(send(peer->fd, packet, sizeof(packet), 0) == (ssize_t)sizeof(packet));
+    packet[29] = (unsigned char)peer->oversized;
+    memset(packet + 30, 'a', size - 30);
+    memcpy(packet + size - 4, "FAIL", 4);
+    CHECK(send(peer->fd, packet, size, 0) == (ssize_t)size);
     return peer->cancel;
 }
 static void check_channel(mu_env_config_t cfg)
@@ -70,6 +72,28 @@ static void check_channel(mu_env_config_t cfg)
     CHECK(mu_env_run(env, ".", args, &cancel, &result) && !result.checked);
     CHECK(recv(pair[1], page, sizeof(page), MSG_DONTWAIT) < 0 && errno == EAGAIN);
     CHECK(!mu_env_close(env) && !close(pair[0]) && !close(pair[1]));
+
+    /* The largest argv exceeds the reply buffer. A check without retained
+     * logs must still decode the full reply and reject one extra byte. */
+    {
+        char argument[MU_PROGRAM_BYTES - sizeof("never-launch")];
+        const char *large[] = {"never-launch", argument, NULL};
+        memset(argument, 'x', sizeof(argument) - 1);
+        argument[sizeof(argument) - 1] = 0;
+        CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+        peer = (peer_t){.fd=pair[1]};
+        cfg.check_fd = pair[0];
+        cfg.logs = NULL;
+        env = mu_env_open(&cfg);
+        CHECK(env && !mu_env_run(env, ".", large, &cancel, &result));
+        CHECK(peer.received > MU_PROGRAM_BYTES && result.checked && result.code == 7 && !*result.log);
+        peer.received = 0;
+        peer.oversized = 1;
+        CHECK(!mu_env_run(env, ".", args, &cancel, &result) && peer.received);
+        CHECK(!result.checked && result.incomplete && !strcmp(result.error, "check_unconfirmed"));
+        CHECK(mu_env_run(env, ".", args, &cancel, &result) && !result.checked);
+        CHECK(!mu_env_close(env) && !close(pair[0]) && !close(pair[1]));
+    }
 }
 #endif
 

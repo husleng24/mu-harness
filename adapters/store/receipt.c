@@ -29,7 +29,6 @@ int mu_db_receipt_load(mu_store_t *s, size_t task, mu_receipt_t *out)
     *b = (mu_budget_t){0};
     out->known = out->uncertain = 0;
     out->confined_request = 0;
-    out->is_check = NULL;
     out->checked_request = 0;
     out->gap = 1; out->live = out->planning = 0; out->resources[0] = 0;
     if (!s->receipts) return 1;
@@ -162,6 +161,26 @@ static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e)
         sqlite3_bind_text(q, 6, kind, -1, SQLITE_STATIC) == SQLITE_OK, 1);
 }
 
+/* Use the classification that admitted the attempt. A read cannot create
+ * uncertainty, and it must leave any earlier unresolved effect intact. */
+int mu_db_receipt_attempt(mu_store_t *s, const mu_journal_entry_t *e, int reader)
+{
+    mu_receipt_t *r = s->receipt;
+    if (!r) return 1;
+    r->confined_request = r->checked_request = s->check_attempt = 0;
+    if (reader) return 1;
+    if (e->request->kind == MU_MODEL_REQUEST) {
+        if (!r->budget.granted) return 1;
+        if (!mu_budget_left(r->budget)) return 0;
+        ++r->budget.charged;
+    } else {
+        if (s->is_check && !e->stream && s->is_check(e->request->data.action.action.name) == 1)
+            s->check_attempt = e->request->id;
+        r->uncertain = 1;
+    }
+    return save(s, s->task, r, 0);
+}
+
 int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
 {
     mu_receipt_t *r = s->receipt;
@@ -174,21 +193,6 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
         q = prepare(s, "SELECT 1 FROM task_state WHERE task=?");
         ok = q && number(q, 1, task) && sqlite3_step(q) == SQLITE_DONE;
         return sqlite3_finalize(q) == SQLITE_OK && ok;
-    }
-    if (e && e->phase == MU_JOURNAL_ATTEMPT) {
-        r->confined_request = 0;
-        r->checked_request = 0;
-        s->check_attempt = s->is_check && !e->stream && e->request->kind == MU_ACTION_REQUEST &&
-            s->is_check(e->request->data.action.action.name) == 1 ? e->request->id : 0;
-        if (e->request->kind == MU_MODEL_REQUEST) {
-            if (!r->budget.granted) return 1;
-            if (!mu_budget_left(r->budget)) return 0;
-            ++r->budget.charged;
-        } else {
-            if (s->is_reader && s->is_reader(e->request->data.action.action.name) == 1) return 1;
-            r->uncertain = 1;
-        }
-        return save(s, task, r, 0);
     }
     if (e) {
         const mu_record_t *record = e->records.records;

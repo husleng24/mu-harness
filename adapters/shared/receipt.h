@@ -45,8 +45,6 @@ typedef struct {
     size_t local_run, local_request; /**< Unconfirmed effect. Run zero denotes a local operator transfer recorded as a resource. */
     size_t confined_request; /**< Volatile one-shot evidence. Only the trusted action adapter may set
         this after a confirmed confined failure. Never set from observation text, load or replay. */
-    int (*is_check)(mu_bytes_t); /**< Optional trusted, pure tool classifier, returning 1 only for
-        operations routed to the isolated supervisor. Set after funding. Start consumes the grant. */
     size_t checked_request; /**< Volatile one-shot evidence from the trusted action adapter only.
         Set before OBSERVED for a normally exited, failed check after verified isolation and
         cleanup. Neither a command name nor the observation is evidence. Never restored. */

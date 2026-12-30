@@ -39,6 +39,21 @@ typedef struct {
      * Returns a static code only. Never grants permission to send again. */
     const char *(*failure_code)(mu_bytes_t diagnostic);
 } mu_provider_report_t;
+/** Evidence for one committed failure. A status can precede a broken body.
+ * Only the last two fields can support an interruption review. */
+typedef struct {
+    const char *stage, *http; /**< Static diagnostic labels, never provider text. */
+    long status; /**< Observed for this dispatch, or zero. */
+    int unsent; /**< Positive evidence of interruption before transmission. */
+    long rejection; /**< Status of a completely received rejection, otherwise zero. */
+} mu_provider_failure_t;
+
+/** Correlate a terminal failure with its provider's run-local counters.
+ * Pass the dispatch count for this provider alone and the committed FAILURE
+ * text. Borrows the diagnostic only during the call. Does not infer zero
+ * cost, retry or grant permission. */
+mu_provider_failure_t mu_provider_failure(mu_provider_report_t report,
+    size_t dispatch, mu_bytes_t diagnostic);
 /** Load only the selected service's credentials and construct its adapter.
  * Codex reads mu's private store without refreshing; Anthropic copies the
  * MU_ANTHROPIC_API_KEY and optional MU_ANTHROPIC_WORKSPACE_ID environment values.

@@ -77,6 +77,9 @@ typedef struct {
 /** Same selection as the default CLI (Decision, two recent groups). No
  * workspace, task, grant, service, credential access or implicit approval. */
 mu_run_options_t mu_run_options_defaults(void);
+/** Check whether the requested history and execution scopes can coexist,
+ * including on a draft. No I/O or grants. Submission rechecks before open. */
+int mu_run_scope_compatible(const mu_run_options_t *options);
 /** Select static main model instructions without opening a workspace or
  * journal. Bind a provider to the same immutable selection before open. */
 const char *mu_submission_instructions(const mu_run_options_t *options);
@@ -89,6 +92,12 @@ const char *mu_submission_open(const mu_run_options_t *options, const mu_submiss
                                mu_submission_t **owner);
 /** Borrow metadata until the next operation or close. NULL once review or close begins. No I/O. */
 const mu_submission_result_t *mu_submission_result(const mu_submission_t *owner);
+/** Whether to offer manual review after a committed main-model failure.
+ * Supply only the correlated facts from the failed dispatch. unsent means
+ * confirmed interruption before sending, rejection is a fully received
+ * rejection status or zero. Suppress the hint on subsequent cancellation
+ * or incomplete display. No I/O, approval or automatic continuation. */
+int mu_submission_can_review(const mu_submission_t *owner, int unsent, long rejection);
 /** Dispatch at most once, settle services, account for attempts, check selected
  * evidence and finish the journal even on an unsuccessful Host outcome. Supply
  * fresh model bindings; provide a summary iff requested. Owners and release

@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Trusted non-root Linux build. Reuse only the pinned offline curl fixture and
-# link instructions. No historical task, credential, service or network call.
+# Trusted non-root Linux build with DeepSeek, Store and tests enabled.
 set -euo pipefail
 test "$(id -u)" != 0
 ulimit -c 0
-fixture=benchmarks/delivery/r65/production.sh
-printf '%s  %s\n' fe0491983fd8f290ca122cca5c4ac5f7c15d3bcb6ee4ef63882ccb3e0f775dea "$fixture" | sha256sum -c -
-test -f build/release/CMakeFiles/mu.dir/link.txt
-sed -n '/^python3 -IBS - <</,/^); done$/p' "$fixture" |
-    sed 's/^for b in base new;/for b in release;/' | bash -eu
+cmake --build build/release --target mu_offline
+# Fail before starting the CLI if curl can perform a real transfer.
+nm build/release/mu_offline | awk '
+    / T __wrap_curl_easy_perform$/ { wrapped = 1 }
+    / U curl_easy_perform/ { live = 1 }
+    END { exit !wrapped || live }
+'
 cd benchmarks/decision
 env -i PATH="$PATH" TMPDIR="$TMPDIR" HOME=/nonexistent MU_DEEPSEEK_API_KEY=synthetic-key python3 -BS - <<'PY'
 from pathlib import Path
 import test_checked as t
 
-t.PEER = Path("../../build/release/offline").resolve()
+t.PEER = Path("../../build/release/mu_offline").resolve()
 case = t.Checked()
 try:
     for target in ("A", "B"):

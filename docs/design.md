@@ -301,6 +301,10 @@ Path-specific observations can update or remove guidance. Nearer rules take prec
 
 The [text CLI](cli.md) and [workbench](workbench.md) share task setup and Host execution, not implicit permissions. Choose a [submission](../app/coding/submission.h) for one-shot work or a [conversation](../app/coding/conversation.h) for follow-ups. Neither requires a terminal. A submission binds one policy before dispatch and settles its checks and journal before offering delivery. A trusted deployment may bind a [repository manifest](repository-runtime.md) to the same submission. End task access before independently checking a frozen copy. Only a successful review transfers the repository for a separate publication decision. A conversation pins its workspace across Runs and retains only the services its scope permits. Keep settings, credentials, user consent, and per-action approval separate. Do not silently switch providers or turn an interactive failure into unattended execution. Authentication and [updates](update-design.md) are explicit application operations outside the agent loop.
 
+Task checks execution modes. Submission combines them with the selected history. A conversation rejects one-shot options before funding or binding a journal. The environment still verifies the actual workspace, lease and descriptors at admission.
+
+For an interrupted model call, provider wiring correlates the committed diagnostic with that dispatch’s transport counters. Submission checks whether the recorded failure, journal and outstanding effects allow a manual review hint. The CLI suppresses the hint on cancellation or incomplete display. No hint authorizes a new dispatch.
+
 <a name="95-有界会话与单-run-的分离"></a>
 
 ### 9.5 Sessions and steering

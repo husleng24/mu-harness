@@ -271,6 +271,16 @@ int main(void)
         CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && !funded.budget.granted);
         CHECK(!mu_conversation_open(&task, &model, &error) && error);
         task.require_runtime = 0;
+        task.parallel = 0;
+        task.check_fd = 3;
+        CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && !funded.budget.granted);
+        CHECK(!mu_conversation_open(&task, &model, &error) && error);
+        task.check_fd = 0;
+        task.candidate.destination = "isolated";
+        CHECK(!mu_conversation_prepare(&task, 1, NULL, &instance) && !funded.budget.granted);
+        CHECK(!mu_conversation_open(&task, &model, &error) && error);
+        task.candidate.destination = NULL;
+        task.parallel = 1;
         CHECK(mu_conversation_prepare(&task, 0, NULL, &instance));
         CHECK(instance.plan && !instance.parallel && !instance.scope.exec && funded.budget.granted == 3);
         funded.planning = 0;

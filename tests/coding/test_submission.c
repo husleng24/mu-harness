@@ -135,6 +135,29 @@ static void put(const char *path, const char *value)
     FILE *f = fopen(path, "w");
     CHECK(f && fputs(value, f) >= 0 && !fclose(f));
 }
+static void execution_scopes(void)
+{
+    mu_run_options_t o = mu_run_options_defaults();
+    o.task.allow_read = o.task.scope.exec = 1;
+    o.task.check_fd = 3;
+    CHECK(!mu_run_scope_compatible(&o));
+    o.directory = "/journal";
+    CHECK(mu_run_scope_compatible(&o));
+    o.task.jobs = 1;
+    CHECK(!mu_run_scope_compatible(&o));
+    o.task.jobs = 0;
+    o.task.candidate.output = "result";
+    CHECK(!mu_task_candidate_scope(&o.task));
+    o.task.check_fd = 0;
+    CHECK(mu_task_candidate_scope(&o.task) && !mu_run_scope_compatible(&o));
+    o.directory = NULL;
+    CHECK(mu_run_scope_compatible(&o));
+    o.task.parallel = 1;
+    CHECK(!mu_run_scope_compatible(&o));
+    o.task.candidate.output = NULL;
+    CHECK(mu_run_scope_compatible(&o));
+}
+
 static void trial(int store, int failing, int deny, size_t limit)
 {
     char root[] = MU_TEST_TMP "/mu-submission-XXXXXX", journal[] = MU_TEST_TMP "/mu-submit-journal-XXXXXX";
@@ -189,6 +212,7 @@ static void trial(int store, int failing, int deny, size_t limit)
     r = mu_submission_result(owner);
     CHECK(r->dispatched && r->api == MU_OK && !r->settlement && r->session.has_main && !r->preview);
     CHECK(r->http == calls(&t) && r->receipt->budget.charged == calls(&t));
+    CHECK(!mu_submission_can_review(owner, 1, 0) && !mu_submission_can_review(owner, 0, 500));
     if (store && failing) {
         CHECK(!r->ready && r->archive_error && !r->pending_unknown && r->pending.run == 1 && r->pending.request == 2 &&
               r->pending.published && r->pending.blocked_request == 6 && t.calls == 3 && t.approvals == 2);
@@ -213,6 +237,7 @@ static void trial(int store, int failing, int deny, size_t limit)
 }
 int main(void)
 {
+    execution_scopes();
     correlations();
     trial(0,1,0,7);
     trial(0,1,1,7);

@@ -37,7 +37,8 @@ const char *mu_log_prepare(mu_jobs_t *jobs, const mu_log_span_t *source, mu_comm
 int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *cancel,
                    mu_execution_t *result);
 int mu_process_close(mu_process_t *process);
-int mu_check_connected(int fd);
+/** Verify the connected private channel and set FD_CLOEXEC on the borrowed descriptor. */
+int mu_check_prepare(int fd);
 int mu_check_run(mu_env_t *env, const mu_command_t *command, const mu_cancel_t *cancel, mu_execution_t *result);
 int mu_process_capture(mu_stream_t *capture, mu_process_t *process, int stream,
     const unsigned char *buffer, size_t count);

@@ -58,7 +58,7 @@ static mu_store_t *open_store(int manage)
     return s;
 }
 
-static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int deny)
+static mu_session_result_t run_started(int deny)
 {
     mu_session_config_t c = {0};
     mu_memory_options_t options = {MU_MEMORY_KEEP, 0, 0};
@@ -70,7 +70,6 @@ static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int den
     mu_host_storage_t storage = {kernel, sizeof(kernel), records, 32, bytes, sizeof(bytes)};
     mu_host_journal_t probe = {NULL, 0, capture, NULL};
     mu_bytes_t task = {(const unsigned char *)"v", 1};
-    CHECK(!mu_store_start(s, parent, "test \"goal\"\nnext", NULL, &actual, id));
     calls = 0;
     c.host.kernel = (mu_config_t){8, 3, 128};
     c.host.cancel = (mu_cancel_t){mu_fake_cancelled, &f};
@@ -90,6 +89,12 @@ static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int den
     result.main.context = (mu_context_t){0};
     result.main.pending = (mu_context_t){0};
     return result;
+}
+
+static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int deny)
+{
+    CHECK(!mu_store_start(s, parent, "test \"goal\"\nnext", NULL, &actual, id));
+    return run_started(deny);
 }
 
 typedef struct { int lines, unknown, effects, accepted, observed, denied, goal, checked, errors; } report_t;
@@ -303,6 +308,39 @@ static int start_action(size_t id, const char *name)
     return actual.write(actual.context, &e);
 }
 
+/* A failed read cannot create an effect, or clear an earlier unknown one.
+ * A copied name and a tool classifier must give the same durable receipt. */
+static void test_failed_read(int classified, int pending)
+{
+    mu_store_t *s = open_store(0);
+    mu_receipt_t receipt = {0}, saved = {0};
+    mu_store_pending_t effect;
+    mu_session_result_t stopped = {.has_main=1};
+    size_t id, request = pending ? 3u : 2u;
+    mu_record_t row = {.kind=MU_RECORD_OBSERVATION, .request_id=request};
+    mu_journal_entry_t e = {.phase=MU_JOURNAL_OBSERVED, .first=request, .records={&row,1}};
+    row.data.observation.model_request_id = 1;
+    row.data.observation.action_id = request - 1;
+    row.data.observation.status = MU_ACTION_ERROR;
+    row.data.observation.output = (mu_bytes_t){(const unsigned char *)"missing",7};
+    CHECK(!mu_store_fund(s, 0, 1, &receipt));
+    if (classified) CHECK(!mu_store_start_classified(s, 0, "inspect", trusted_reader, &actual, &id));
+    else CHECK(!mu_store_start(s, 0, "inspect", "read", &actual, &id));
+    if (pending) CHECK(!start_action(2, "edit"));
+    CHECK(!start_action(request, "read") && !actual.write(actual.context, &e));
+    e.phase = MU_JOURNAL_PUBLISHED;
+    CHECK(!actual.write(actual.context, &e));
+    CHECK(!mu_store_finish(s, &stopped) && !mu_store_close(s));
+    s = open_store(0);
+    CHECK(!mu_store_receipt(s, &saved) && !mu_store_pending(s, &effect));
+    CHECK(effect.run == (pending ? id : 0) && effect.request == (pending ? 2u : 0u));
+    CHECK(receipt.uncertain == pending && saved.uncertain == pending);
+    CHECK(!mu_store_close(s));
+    s = open_store(1);
+    if (pending) CHECK(!mu_store_review(s, id, 2));
+    CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
+}
+
 static int check_tool(mu_bytes_t name)
 {
     return name.size == 6 && !memcmp(name.data, "effect", 6);
@@ -311,7 +349,7 @@ static int check_tool(mu_bytes_t name)
 static void check_handoff(const char *dir, size_t parent)
 {
     mu_store_t *s = NULL;
-    mu_receipt_t receipt = {.is_check=check_tool, .checked_request=2};
+    mu_receipt_t receipt = {.checked_request=2};
     mu_store_pending_t pending;
     mu_session_result_t result;
     report_t report = {0};
@@ -321,15 +359,16 @@ static void check_handoff(const char *dir, size_t parent)
     CHECK(report.checked == 1 && report.errors == 1 && report.accepted == 1 && !report.unknown);
     CHECK(!mu_store_pending(s, &pending) && !pending.run);
     CHECK(!mu_store_fund(s, parent, 2, &receipt));
-    CHECK(!receipt.uncertain && !receipt.checked_request && !receipt.is_check);
+    CHECK(!receipt.uncertain && !receipt.checked_request);
 
     /* A new run can reuse request numbers but cannot reuse a check. Even
      * with an explicit new grant an ordinary failure must stay unresolved. */
-    receipt.is_check = check_tool;
     receipt.checked_request = 2;
+    CHECK(!mu_store_start_task(s, parent, "handoff", NULL, check_tool, &actual, &child));
+    CHECK(!receipt.checked_request);
     mu_fake_init(&f, 7);
     f.tool_failure = 1;
-    result = run(s, parent, &child, 0);
+    result = run_started(0);
     CHECK(result.main.error == MU_HOST_NO_ERROR && f.tool_stats.executed == 1);
     CHECK(!mu_store_finish(s, &result) && !mu_store_pending(s, &pending));
     CHECK(receipt.uncertain && pending.run == child && pending.request == 2 && pending.published);
@@ -368,15 +407,16 @@ static void test_isolated_failure(int checked)
             CHECK(mu_store_create_disposable(dir, workspace, &id, &s));
             CHECK(!mu_store_open(dir, workspace, 0, &s));
         } else CHECK(!mu_store_create_disposable(dir, workspace, &id, &s));
+        if (checked && i == NO_GRANT)
+            CHECK(mu_store_start_task(s, 0, "unfunded", NULL, check_tool, &actual, &run_id));
         CHECK(!mu_store_fund(s, 0, 1, &receipt));
-        if (checked && i != NO_GRANT) receipt.is_check = check_tool;
-        if (checked && i == WRONG_OWNER) {
-            CHECK(mu_store_start(s, 0, "disposable", NULL, &actual, &run_id));
-            receipt.is_check = NULL;
-        }
-        CHECK(!mu_store_start(s, 0, "mismatch", NULL, &actual, &run_id));
-        CHECK(!receipt.is_check);
-        if (i == NO_GRANT) receipt.is_check = check_tool;
+        if (checked && i == WRONG_OWNER)
+            CHECK(mu_store_start_task(s, 0, "disposable", NULL, check_tool, &actual, &run_id));
+        if (checked && i != NO_GRANT && i != WRONG_OWNER)
+            CHECK(!mu_store_start_task(s, 0, "mismatch", NULL, check_tool, &actual, &run_id));
+        else CHECK(!mu_store_start(s, 0, "mismatch", NULL, &actual, &run_id));
+        if (i == NO_GRANT)
+            CHECK(mu_store_start_task(s, 0, "late grant", NULL, check_tool, &actual, &run_id));
         if (i == NO_PROPOSAL) {
             CHECK(start_action(2, "effect") && !receipt.uncertain && !mu_store_close(s));
             CHECK(!mu_store_open(dir, NULL, 0, &s) && !mu_store_pending(s, &pending) && !pending.run);
@@ -612,6 +652,8 @@ int main(void)
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
     test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
     test_task_receipt();
+    test_failed_read(1, 0); test_failed_read(1, 1);
+    test_failed_read(0, 0); test_failed_read(0, 1);
     test_isolated_failure(0);
     test_isolated_failure(1);
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
