@@ -49,10 +49,12 @@ def inventory(files):
 
 
 @contextmanager
-def image(client, data, *, attempt=None, native=None, local=None):
+def image(client, data, *, attempt=None, native=None, local=None, installed=None):
     """Build a private image with either client inputs or grading records."""
     require(type(data) is bytes and 0 < len(data) <= link.BUNDLE)
     grader = attempt is not None
+    require(installed is None or (not native and not grader and local is not None
+            and installed.keys() == {'mu', 'mu-study'}))
     files = sources(grader, native)
     manifest = inventory(files)
     with calibration._system(client, files, manifest, local) as (args, folder, stream, _, seen):
@@ -67,6 +69,11 @@ def image(client, data, *, attempt=None, native=None, local=None):
             job, suite = GRADE, b'r67-grading\n'
         else:
             job, suite = trial_console.JOB, b'r67-trial\n'
+            if installed is not None:
+                require('tmp/r67' not in seen and job.endswith(b'trial_guest.py\n'))
+                for name in ('mu', 'mu-study'):
+                    tail.add('tmp/r67/'+name, 0o100555, installed[name])
+                job = job[:-1]+b' --installed\n'
         tail.add('job', 0o100755, job)
         tail.add('suite', 0o100644, suite)
         tail.add('privileged', 0o100600)
@@ -109,16 +116,16 @@ def _boot_log(args, fd, local):
         yield (fd, log.fileno()), finish
 
 
-def trial(client, payload, session, *, native=None, diagnose=False, local=None):
-    with image(client, payload, native=native, local=local) as (args, folder, fd, pin), \
-            _boot_log(args, fd, local) as (passed, finish):
+def _console(args, folder, fd, local, serve, *, timeout, diagnose=None):
+    """Keep UART data provisional until both the process and the guest confirm cleanup."""
+    with _boot_log(args, fd, local) as (passed, finish):
         args[args.index('file:receipt')] = 'stdio'
-        deadline = time.monotonic()+10800
+        deadline = time.monotonic()+timeout
         with subprocess.Popen(args, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
                               stderr=subprocess.DEVNULL, pass_fds=passed,
                               env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'} if local is None else local.environment()) as child:
             try:
-                raw = trial_console.serve(child.stdout, child.stdin, session, deadline)
+                raw = serve(child.stdout, child.stdin, deadline)
                 code = child.wait(timeout=max(0, min(60, deadline-time.monotonic())))
             finally:
                 if child.poll() is None:
@@ -126,8 +133,17 @@ def trial(client, payload, session, *, native=None, diagnose=False, local=None):
                     child.wait()
                 output = finish()
                 if diagnose:
-                    _diagnose(output, 'trial')
+                    _diagnose(output, diagnose)
         require(len(output) <= 1024*1024 and matrix.complete(matrix.summary(output, code)))
+        return raw, output
+
+
+def trial(client, payload, session, *, native=None, diagnose=False, local=None, installed=None):
+    def exchange(reader, writer, deadline):
+        return trial_console.serve(reader, writer, session, deadline)
+
+    with image(client, payload, native=native, local=local, installed=installed) as (args, folder, fd, pin):
+        raw, _ = _console(args, folder, fd, local, exchange, timeout=10800, diagnose='trial' if diagnose else None)
         result = json.loads(raw, object_pairs_hook=cases._unique)
         require(cases._encode(result) == raw and result['launch']['manifest_sha256'] == pin
                 and result['launch']['config']['entry'] == (native or 'mu run'))

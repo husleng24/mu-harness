@@ -170,3 +170,13 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 在本地客机实际从源构建 μ，使用固定的合成输入，只有收到真实失败和文件内容后才提出修改。五次合成决策、三次逐项审批、一次单独导出及新客机独立判题[通过](evidence/tcg-smoke.log)。已重建一致的交付，目标 1/1，旧测 1/1。两台先后关机，镜像均已清理。总耗时 321.62 秒。实测生产和传输二进制及输入清单与此前的托管合成记录相同。尚未将控制计作正式试次。
 
 已将本机部署和附加授权纳入登记和回放。桌面记录每次启动、客户机关机和判题机关机的证据，按部署区分本地串口与托管 TLS。离线复现了替代位置跨服务时窗时既有身份过期且新探针被拒绝，在原审批仍有效时允许仅为该端点进行独立计量的身份核验。补测了错误端点、重复探针和未核销等拒绝情形。采用“独立重放”一节的联合命令，工作树 395 项通过，无真实账户访问。首次筛选前先执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local status`，未登记时基线为空。
+
+## 本地首批预筛与编译复用准备
+
+在 b612565 上执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local demo`，耗时 67.49 秒，回收摘要为 `8b4c59a77ccd9a025640b2f2df935b25a14b1f36d09a0aca8d7e6f78cf82af6c`。同一入口执行 `--local batch --limit 1` 耗时 72.51 秒，旧测失败 1，入选 0，回收摘要为 `1d96cbc56027b25253430e61a545f7afa0c644018046aa94887afcea581098d2`。接着按原顺序执行 `--local batch --limit 4`，结束前仅核对本地状态。
+
+首次合成运行包含每题相同的编译。加入[只读编译产物](../../r67-local.md#复用经核对的构建产物)，只改任务启动器的安装方式。将该文件恢复为 b008e35 的字节后原清单摘要仍为 31dfa592，包含新启动器的实际摘要为 bd7fd472。已复测以下 48 项。首次运行中缺少缓存文件正确拒绝，但用例期待的错误文字过窄，已明确错误消息包含清单含义后重测。尚待客机实测复用与独立重建，未冻结 B。
+
+```sh
+(cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop r67_r71.test_dispatch r67_r71.test_local_build r67_r71.test_local_products r67_r71.test_trial_runner r67_r71.test_trial_guest r67_r71.test_local_guest -q)
+```

@@ -84,7 +84,9 @@ class Desktop(unittest.TestCase):
         f = self.f
         deployment = local.Deployment(f, f.home/'inputs', '1'*40, '2'*64)
         measure = self.enterContext(patch.object(local, 'measure', return_value=deployment))
-        executor = dict(self.deployment, calibration='f'*64, grader='c'*64)
+        executor = dict(self.deployment, calibration='f'*64, grader='c'*64, commit='7'*40)
+        self.enterContext(patch.object(local, 'check_baseline'))
+        self.enterContext(patch('r67_r71.local_products.prepare', return_value={'mu': b'test'}))
         self.enterContext(patch.object(local, 'executor', return_value=executor))
         self.enterContext(patch('r67_r71.calibration.worker', side_effect=f.worker))
         version = d.parse(self.log.read_bytes().split(b'R67 synthetic trial PASS ')[1])

@@ -78,11 +78,23 @@ def measure(root):
 
 def executor(deployment):
     """Identify the serial executor and the bytes actually entering each guest."""
-    commit, code = _committed(('benchmarks/r67_r71/trial_runner.py', *trial_runner.GRADER))
+    commit, code = _committed(('benchmarks/r67_r71/trial_runner.py', 'benchmarks/r67_r71/local_build.py',
+                               'benchmarks/r67_r71/local_products.py', 'benchmarks/r67_r71/trial_guest.py',
+                               *trial_runner.GRADER))
     def digest(files):
         return object_digest(trial_runner.inventory(files))
     inputs = {path: (0o100644, (ROOT/path).read_bytes()) for path in calibration.SOURCES}
-    guest = dict(calibration=digest(inputs), grader=digest(trial_runner.sources(True)),
+    guest = dict(commit=commit, calibration=digest(inputs), grader=digest(trial_runner.sources(True)),
                  manifest_sha256=digest(trial_runner.sources(False)))
     guest['executor_sha256'] = object_digest([deployment.binding(), commit, code, guest])
     return guest
+
+
+def check_baseline(commit, expected, measured):
+    """The local entry gains --installed. All other bytes must match the previous clean build."""
+    name = 'benchmarks/r67_r71/trial_guest.py'
+    files = trial_runner.sources(False)
+    require(object_digest(trial_runner.inventory(files)) == measured['manifest_sha256'],
+            'changed local trial input')
+    files[name] = (0o100644, prepare_hosted._git(ROOT, 'show', commit+':'+name))
+    require(object_digest(trial_runner.inventory(files)) == expected, 'different baseline inputs')

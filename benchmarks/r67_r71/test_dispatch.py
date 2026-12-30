@@ -64,10 +64,12 @@ class Dispatch(unittest.TestCase):
         self.deployment = deployment(self.out)
         self.b.policy['local'] = self.deployment.binding()
         self.caller.update(public=None, publish=None, deployment=self.deployment)
+        self.products = self.enterContext(patch('r67_r71.local_products.load', return_value={'mu': b'test'}))
         self.client = self.enterContext(patch.object(trial_runner, 'trial', side_effect=self.local_client))
         self.grader = self.enterContext(patch.object(trial_runner, 'grade', return_value=self.grade))
 
-    def local_client(self, client, job, console, *, local, native):
+    def local_client(self, client, job, console, *, local, native, installed):
+        self.assertEqual(installed, self.products.return_value)
         self.assertEqual((client, local, native), (self.out, self.deployment.local, None))
         self.assertEqual(job, (self.trial/'job.json').read_bytes())
         self.assertTrue(console.admit(cases._encode(self.b.launch)))
@@ -75,6 +77,16 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(console.exchange(1, b'prompt'), (200, b'reply'))
         self.judge.assert_not_called()
         return self.result
+
+    def test_no_deployment_or_account_call_on_product_drift(self):
+        self.offline()
+        self.products.side_effect = ValueError('changed product')
+        with self.assertRaisesRegex(ValueError, 'changed product'):
+            self.attempt()
+        self.session.account.assert_not_called()
+        self.client.assert_not_called()
+        self.connect.assert_not_called()
+        self.assertFalse(self.trial.exists())
 
     def test_local_two_guests_close_with_distinct_proof(self):
         self.offline()
@@ -351,7 +363,9 @@ class DesktopIntegration(unittest.TestCase):
         ctx(patch.object(d.cases_screen, 'client_input', return_value=(release, assets.pack_client(initial, deps))))
         ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
         if local:
-            def trial(folder, job, callbacks, *, local, native):
+            ctx(patch('r67_r71.local_products.load', return_value={'mu': b'test'}))
+            def trial(folder, job, callbacks, *, local, native, installed):
+                self.assertEqual(installed, {'mu': b'test'})
                 self.assertIsNone(native)
                 self.assertTrue(callbacks.admit(cases._encode(launch)))
                 status, answer = callbacks.exchange(1, body)

@@ -66,6 +66,10 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
 
     decisions = admission.Decisions(review, position, trial, job, manifest=manifest,
                                     executor=executor, record=record)
+    installed = None
+    if local is not None and decisions.entry == 'mu run':
+        from . import local_products
+        installed = local_products.load(deployment, decisions.version)
     start = ledger._now()
     session = service.DeepSeek(book, position, trial=trial, key=key, observed=observed,
                                started_ms=start, approve_body=decisions.approve_body, revoked=revoked,
@@ -118,7 +122,8 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
         session._current()
         native = None if decisions.entry == 'mu run' else decisions.entry
         with local_receipt.Console(admit, session.exchange, approve, export) as console:
-            result = trial_runner.trial(deployment.client, job, console, native=native, local=deployment.local)
+            result = trial_runner.trial(deployment.client, job, console, native=native,
+                                        local=deployment.local, installed=installed)
         # Only the return from the first guest proves its poweroff and image
         # cleanup. The client never receives the second guest's materials.
         client_end = ledger._now()

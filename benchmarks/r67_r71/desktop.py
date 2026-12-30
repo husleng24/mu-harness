@@ -18,6 +18,23 @@ BUILD_LOG = 'b9ce464aa9d09a7402a8105b8a6bdc8c20074dc065d5631b9b0e301e3f07d857'
 ROOT_EVIDENCE = ROOT/'docs/acceptance/r67-r71'
 
 
+def _expected(runner, deployment, measured):
+    raw = verify_plan.read(runner.root/'evidence/trial-demo3.log')
+    require(sha(raw) == BUILD_LOG, 'unreviewed B build')
+    prefix = b'R67 synthetic trial PASS '
+    receipt, = [parse(line[len(prefix):]) for line in raw.splitlines() if line.startswith(prefix)]
+    expected = dict(entry='mu run', model=verify_plan.SERVICE['api_model'], effort='high',
+                    max_tokens=65536, requests=70, timeout_ms=120000, check_fd=True, collector=True, store=True)
+    require(receipt['config'] == expected, 'B configuration changed')
+    if deployment is None:
+        require(receipt['manifest_sha256'] == measured['manifest_sha256'], 'B source changed')
+    else:
+        from r67_r71 import local_platform
+        local_platform.check_baseline(BASELINE, receipt['manifest_sha256'], measured)
+        receipt['manifest_sha256'] = measured['manifest_sha256']
+    return receipt
+
+
 def baseline(runner, deployment=None):
     """Check the measured B executable against the exact source inventory before registration."""
     if deployment is None:
@@ -25,22 +42,16 @@ def baseline(runner, deployment=None):
     else:
         from r67_r71 import local_platform
         measured = local_platform.executor(deployment)
-    raw = verify_plan.read(runner.root/'evidence/trial-demo3.log')
-    require(sha(raw) == BUILD_LOG, 'unreviewed B build')
-    prefix = b'R67 synthetic trial PASS '
-    receipt, = [parse(line[len(prefix):]) for line in raw.splitlines() if line.startswith(prefix)]
-    expected = dict(entry='mu run', model=verify_plan.SERVICE['api_model'], effort='high',
-                    max_tokens=65536, requests=70, timeout_ms=120000, check_fd=True, collector=True, store=True)
-    require(receipt['config'] == expected and receipt['manifest_sha256'] == measured['manifest_sha256'],
-            'B configuration or source changed')
+    receipt = _expected(runner, deployment, measured)
     if deployment is not None:
         control = parse(verify_plan.read(runner.root/'evidence/local-build.json'))
         require(control == dict(local=deployment.binding(), executor=measured, version=receipt,
                                 synthetic=screening_runner.SYNTHETIC, cleaned=True),
                 'unverified local B or changed build')
-    version = dict(commit=BASELINE, entry='mu run', source_sha256=receipt['manifest_sha256'],
+    version = dict(commit=measured['commit'] if deployment else BASELINE, entry='mu run',
+                   source_sha256=receipt['manifest_sha256'],
                    binary_sha256=receipt['binary_sha256'], product_sha256=receipt['product_sha256'],
-                   config_sha256=object_digest(expected), executor_sha256=measured['executor_sha256'])
+                   config_sha256=object_digest(receipt['config']), executor_sha256=measured['executor_sha256'])
     verify_plan.version_id(version, 'B')
     return version
 
@@ -127,7 +138,7 @@ def operate(runner, args, key=None):
         runner._consent()
         deployment = local_platform.measure(runner.root)
     if step == 'build-control':
-        from r67_r71 import local_platform, trial_demo
+        from r67_r71 import local_platform, local_products, trial_demo
         require(deployment and runner._demo() == deployment.platform_sha256, 'local demo required')
         with record._locked(runner.base):
             runner._unregistered()
@@ -135,7 +146,11 @@ def operate(runner, args, key=None):
             require(not os.path.lexists(output) and not os.path.lexists(runner.pending), 'existing control')
             raw = screening_runner._checked(runner.base/'synthetic.blob', screening_runner.SYNTHETIC)
             executor = local_platform.executor(deployment)
-            version = trial_demo.exercise(deployment.client, raw, local=deployment.local)
+            expected = _expected(runner, deployment, executor)
+            installed = local_products.prepare(deployment, dict(expected, source_sha256=expected['manifest_sha256']))
+            runner._consent()
+            version = trial_demo.exercise(deployment.client, raw, local=deployment.local, installed=installed)
+            require(version == expected, 'different local build')
             require(executor == local_platform.executor(deployment)
                     and local_platform.measure(runner.root) == deployment, 'changed guest')
             record._store(output, record._json(dict(local=deployment.binding(), executor=executor,
@@ -186,7 +201,7 @@ def _metered(runner, attempts, args, key, deployment=None):
 
     require(not revoked(), 'stopped by operator')
     if step == 'probe':
-        verified = protocol.observe(book, args.name, BASELINE, key=key, observed=observed,
+        verified = protocol.observe(book, args.name, review.versions['B']['commit'], key=key, observed=observed,
                                     revoked=revoked, protocol='chat')
         return dict(verified=verified)
     review.allow_dispatch(args.position, args.trial)

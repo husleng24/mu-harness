@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import time
@@ -218,13 +219,29 @@ def run(job, work, store, initial, session, deadline):
     return receipt
 
 
+def _installed():
+    """Require the two read-only files from the trusted initrd before opening a task."""
+    root = guest_controls.BUILD
+    info = root.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    require({p.name for p in root.iterdir()} == {'mu', 'mu-study'})
+    for name in ('mu', 'mu-study'):
+        info = (root/name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == 0
+                and stat.S_IMODE(info.st_mode) == 0o555)
+
+
 def main():
     supervisor.require_guest()
     require(sys.flags.isolated and Path('/suite').read_bytes() == b'r67-trial\n')
     path = Path('/trial')
     job, files, deps = unpack(cases._read_bytes(path, cases_assets.PAYLOAD_LIMIT))
     path.unlink()
-    guest_controls.build()
+    if sys.argv[1:] == ['--installed']:
+        _installed()
+    else:
+        require(not sys.argv[1:])
+        guest_controls.build()
     deadline = time.monotonic()+3*3600
     with trial_console.open_peer(deadline) as session:
         with _task(job, files, deps) as (work, store, initial):
