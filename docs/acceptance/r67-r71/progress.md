@@ -202,3 +202,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ### 逐题明细和计量条件
 
 [逐题明细](report.md#逐题明细)重用公开总检。在本轮工作树中，输出 60 个缺测位置，退出 1。用 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_positions r67_r71.test_verify -q)` 复测 35 项，含全量合成、缺测、付费中断和无效证据。2026-12-30 北京时间 09:15 复核 [DeepSeek 官方版本及费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，Flash 版本及空闲、峰值单价仍与原登记条件一致。该只读检查不证明实际返回的服务身份，不能代替当次时窗的费率核对和独立计费探针。限定本轮 18:00 至次日 09:00 的连续服务窗口，未访问账户，费用 ¥0。
+
+### 前 15 份
+
+`--local batch --limit 10` 耗时 670.91 秒，7 份合格，1 份未满足目标测试条件，2 份测试执行失败。复核逐项摘要、回执、平台、时序及关机后累计 15 份，选中 8 份，L1、L2、L3、L4 还缺 4、8、8、8。前 15 份回执汇总承诺 `e5f65b8099ff24fefc1dad2aa1ae238892ef6f071ddf09279d5f89313fa0a4e0`。[已确认的各批摘要](evidence/local-screening.json)仅包含合成控制和独立预筛，不能替代正式校准。随后执行 `--local batch --limit 12`。整批关闭前勿重复启动。
