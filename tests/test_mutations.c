@@ -461,7 +461,8 @@ static void review_allocations(const char *root, const char *path)
 static void batch_edits(const char *root, const char *path)
 {
     mu_local_selection_t selection = {.workspace = root, .process_timeout_ms = 2000};
-    mu_local_scope_t scope = {.write=1};
+    mu_receipt_t receipt = {0};
+    mu_local_scope_t scope = {.write=1, .receipt=&receipt};
     mu_tool_adapter_t tools = mu_local_select(&selection, scope);
     const char *name = "apply_edits";
     const char *invalid[] = {
@@ -522,14 +523,28 @@ static void batch_edits(const char *root, const char *path)
         if (i < 2) save(path, "axyzaaa", 7);
         if (i == 4) save(path, "abcde", 5);
         CHECK(!stat(path, &before));
+        receipt.edit_attempt = 91;
         out = invoke(&tools, state, name, args, 0);
         result(out, MU_ACTION_ERROR, 0, 0, conflicts[i][2]);
+        CHECK(receipt.conflict_request == 91);
+        mu_receipt_reset_attempt(&receipt);
         CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
         CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(json.doc), "edit_index")) == 2);
         mu_json_close(&json);
         CHECK(!stat(path, &after) && before.st_ino == after.st_ino && !temporaries(root));
         contents(path, i < 2 ? "axyzaaa" : i == 4 ? "abcde" : "abaaa");
     }
+    /* The same no-match observation cannot settle another attempt or
+     * certify cleanup after an error while closing the inspected file. */
+    receipt.edit_attempt = 90;
+    result(mutate(&tools, state, "f", "missing", "replacement", 1), MU_ACTION_ERROR, 0, 0, "no_match");
+    CHECK(!receipt.conflict_request);
+    receipt.edit_attempt = 91;
+    read_close_fault = 1;
+    out = mutate(&tools, state, "f", "missing", "replacement", 1);
+    result(out, MU_ACTION_ERROR, 0, 0, "no_match");
+    CHECK(!read_close_fault && !receipt.conflict_request);
+    mu_receipt_reset_attempt(&receipt);
     {
         char repeated[100], needle[70], output[32] = "unchanged";
         mu_text_edit_t edit = {needle,"replacement"};

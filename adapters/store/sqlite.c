@@ -361,7 +361,7 @@ int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
     if (!s || !*s->scope || s->multi || s->active || s->failed || s->run || s->receipt || !r ||
         !latest(s, parent) || (parent && !mu_db_receipt_load(s, 1, r)) || r->live ||
         !mu_budget_add(&r->budget, extra)) return 1;
-    r->checked_request = 0;
+    mu_receipt_reset_attempt(r);
     s->receipt = r;
     return 0;
 }
@@ -524,11 +524,11 @@ static int ordinary_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *in
 }
 
 /* Keep each journal delta and its receipt together in the caller's
- * transaction. Both types of isolation require exact proposal and payload
- * matching before publication can settle a failed command. */
+ * transaction. Settling an error requires exact proposal and payload
+ * matching before publication. */
 int mu_db_record_delta(mu_store_t *s, const mu_journal_entry_t *e, size_t *inserted)
 {
-    int strict = s->multi || s->disposable || s->is_check;
+    int strict = s->multi || s->disposable || s->classify;
     if (inserted) *inserted = e->phase == MU_JOURNAL_ATTEMPT ? 1 : e->records.count;
     if (e->phase == MU_JOURNAL_ATTEMPT) {
         const mu_request_t *request = e->request;
@@ -656,7 +656,7 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     if (!s || !*s->scope || s->failed || s->run || s->recalling || !goal || !journal || !run ||
         (read_only_tool && (!*read_only_tool || strlen(read_only_tool) > TEXT_LIMIT)) ||
         !execute(s, "BEGIN IMMEDIATE")) return 1;
-    if (s->receipt) s->receipt->checked_request = 0;
+    if (s->receipt) mu_receipt_reset_attempt(s->receipt);
     if (read_only_tool) s->read_only = strdup(read_only_tool);
     q = prepare(s, "INSERT INTO runs(parent,scope,goal) VALUES(?,?,?)");
     ok = changed(s, q, q && (!read_only_tool || s->read_only) && latest(s, parent) && number(q, 1, parent) &&
@@ -677,12 +677,13 @@ int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
 }
 
 int mu_store_start_task(mu_store_t *s, size_t parent, const char *goal,
-    int (*is_reader)(mu_bytes_t), int (*is_check)(mu_bytes_t), mu_host_journal_t *journal, size_t *run)
+    int (*is_reader)(mu_bytes_t), mu_store_effect_t (*classify)(mu_bytes_t),
+    mu_host_journal_t *journal, size_t *run)
 {
-    if (is_check && (!s || !s->receipt || s->multi || s->disposable)) return 1;
+    if (classify && (!s || !s->receipt || s->multi || s->disposable)) return 1;
     if (mu_store_start(s, parent, goal, NULL, journal, run)) return 1;
     s->is_reader = is_reader;
-    s->is_check = is_check;
+    s->classify = classify;
     return 0;
 }
 

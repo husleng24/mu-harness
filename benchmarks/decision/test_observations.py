@@ -310,14 +310,22 @@ class Observations(unittest.TestCase):
         history = self.session([write("old"), edit, write("final")], permit=allow)
         self.assertEqual([r[1]["status"] for r in history[1:]], ["ok", "ok", "ok"])
         self.assertEqual(target.read_text(), "final")
-        # A failed edit leaves local evidence intact. A durable journal
-        # independently freezes further effects until manual reconciliation.
-        notice = "unresolved_effect run=1 request=6 state=published_error blocked_request=8"
-        history = self.session([write("old"), edit, edit, write("final")], permit=allow,
-                               blocked=notice if STORE else None)
-        expected = ["ok", "ok", "error"] if STORE else ["ok", "ok", "error", "ok"]
-        self.assertEqual([r[1]["status"] for r in history[1:]], expected)
-        self.assertEqual(target.read_text(), "new" if STORE else "final")
+        # An exact conflict leaves both the prior bytes and their evidence intact.
+        approvals = []
+
+        def approve(review):
+            approvals.append(review["name"])
+            if len(approvals) == 4:
+                self.assertEqual(target.read_text(), "new")
+            return True
+
+        history = self.session([write("old"), edit, edit, write("final")], permit=approve)
+        self.assertEqual([r[1]["status"] for r in history[1:]], ["ok", "ok", "error", "ok"])
+        conflict = json.loads(history[3][1]["output"])
+        self.assertEqual(conflict["error"], "no_match")
+        self.assertIs(conflict["applied"], False)
+        self.assertEqual(approvals, ["write_file", "apply_edits", "apply_edits", "write_file"])
+        self.assertEqual(target.read_text(), "final")
 
     def test_range_replacement(self):
         for checkpoint in (False, True):

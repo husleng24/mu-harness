@@ -1,8 +1,7 @@
 #ifndef MU_STORE_INTERNAL_H
 #define MU_STORE_INTERNAL_H
 
-#include "mu_store.h"
-#include "shared/receipt.h"
+#include "receipt.h"
 #include <limits.h>
 #include <sqlite3.h>
 #include <stdint.h>
@@ -16,8 +15,9 @@ struct mu_store {
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
     int multi, disposable, quota, pack_users;
-    int (*is_check)(mu_bytes_t);
-    size_t check_attempt;
+    mu_store_effect_t (*classify)(mu_bytes_t);
+    mu_store_effect_t eligible;
+    size_t eligible_request;
     int receipts;
     mu_receipt_t *receipt;
     size_t task;

@@ -327,7 +327,7 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
         mu_files_finish_read(local->files, rc ? MU_ACTION_ERROR : output->status);
         return rc;
     }
-    return mu_files_execute(local->files, operation, request, cancel, output, local->scope.changes);
+    return mu_files_execute(local->files, operation, request, cancel, output, &local->scope);
 }
 static int close_collection(void *state)
 {

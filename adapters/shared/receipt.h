@@ -48,5 +48,16 @@ typedef struct {
     size_t checked_request; /**< Volatile one-shot evidence from the trusted action adapter only.
         Set before OBSERVED for a normally exited, failed check after verified isolation and
         cleanup. Neither a command name nor the observation is evidence. Never restored. */
+    size_t edit_attempt; /**< Request for which the single-task journal accepts native edit
+        evidence. Volatile, set by the journal only. Does not grant write authority. */
+    size_t conflict_request; /**< Volatile native edit conflict detected before publication,
+        with complete target cleanup. Only the file adapter may attest this request. */
 } mu_receipt_t;
+
+/** Clear transient evidence on a new attempt or change of owner. */
+static inline void mu_receipt_reset_attempt(mu_receipt_t *r)
+{
+    r->confined_request = r->checked_request = 0;
+    r->edit_attempt = r->conflict_request = 0;
+}
 #endif
