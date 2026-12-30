@@ -113,10 +113,22 @@ def status(runner, *, local=False):
     summary = result['summary']
     state = ledger.Ledger(runner.root).status() if os.path.lexists(ledger._folder()) else None
     private = runner.base.parent
+    screening = runner.status()
+    if local and screening.get('pending') and not screening['received']:
+        # Provisional files show activity only. The batch may still fail during teardown.
+        try:
+            intent = cases._read(runner.pending/'intent', cases.SEAL_LIMIT)
+            if intent.get('platform') and intent['name'] == 'batch':
+                total = len(intent['items'])
+                require(1 <= total <= 36, 'invalid pending batch')
+                count = sum((runner.pending/f'observed-{i}').is_file() for i in range(total))
+                screening.update(batch_size=total, provisional_files=count)
+        except FileNotFoundError:
+            pass  # The directory may be newly created or already renamed.
     return dict(status=result['status'], first_missing=result['missing'][:4], valid=summary['valid'],
                 local_guest_directory=os.path.lexists(private/'qemu/run'),
                 stopped=os.path.lexists(private/'STOP'),
-                screening=runner.status(), unfiled_calibration=_unfiled(runner, review),
+                screening=screening, unfiled_calibration=_unfiled(runner, review),
                 ledger=state, baseline=review.versions.get('B') if local else baseline(runner))
 
 

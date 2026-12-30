@@ -206,3 +206,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ### 前 15 份
 
 `--local batch --limit 10` 耗时 670.91 秒，7 份合格，1 份未满足目标测试条件，2 份测试执行失败。复核逐项摘要、回执、平台、时序及关机后累计 15 份，选中 8 份，L1、L2、L3、L4 还缺 4、8、8、8。前 15 份回执汇总承诺 `e5f65b8099ff24fefc1dad2aa1ae238892ef6f071ddf09279d5f89313fa0a4e0`。[已确认的各批摘要](evidence/local-screening.json)仅包含合成控制和独立预筛，不能替代正式校准。随后执行 `--local batch --limit 12`。整批关闭前勿重复启动。
+
+### 27 份已闭合回执
+
+第一次 `--local batch --limit 12` 用时 636.12 秒，合格 8，导入失败 1，测试执行错误 3。累计合格 16，L1 至 L4 仍缺 1、3、8、8。前 27 份回执承诺 `e249e9afc5d6bf0c900ee0bb509367f2fb720a5423234d1f180cfa77d903c215`，见[批次记录](evidence/local-screening.json)。第二个 12 包批次处理中。为便于实时查看，`python3 -IBS benchmarks/r67_r71/desktop.py --local status` 现在另给当前批次的文件数和总数。读取时不会解封试题，文件数不代表已清理或已合格。用 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_desktop -q)` 验证 6/6。

@@ -62,6 +62,20 @@ class Desktop(unittest.TestCase):
                 self.task(action)
         self.f.publish.assert_not_called()
 
+    def test_pending_batch_only_reports_provisional_count(self):
+        folder = self.f.runner.pending
+        folder.mkdir(mode=0o700, parents=True)
+        self.assertEqual(self.task('status', local=True)['screening'], dict(pending=True, received=False))
+        intent = dict(name='batch', platform={'commit': 'a'*40}, items=['private']*3)
+        d.cases_registration._store(folder/'intent', intent)
+        d.cases_registration._store(folder/'observed-0', {'private': 'unconfirmed'})
+        report = self.task('status', local=True)
+        self.assertEqual(report['screening'], dict(pending=True, received=False, batch_size=3,
+                                                  provisional_files=1))
+        self.assertEqual(report['valid'], 0)
+        self.assertNotIn('private', d.canonical(report))
+        self.f.publish.assert_not_called()
+
     def test_reject_drift_before_freeze(self):
         self.deployment['manifest_sha256'] = 'f'*64
         with self.assertRaises(ValueError):

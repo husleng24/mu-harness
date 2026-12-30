@@ -51,13 +51,26 @@
       "closure_sha256": "fc8b367f2467e6836e2b856b1737cf3ee77b17beb22005ece1dd64aeca96c463",
       "started_ms": 1798593093271,
       "ended_ms": 1798593761967
+    },
+    {
+      "name": "batch",
+      "guest_count": 12,
+      "events": {
+        "eligible": 8,
+        "import": 1,
+        "tests": 3
+      },
+      "cleaned": true,
+      "closure_sha256": "0bcb0fabcf075150a6a8d7e7e5eabf2ef4ab848b61d418a1e39034448eb47526",
+      "started_ms": 1798593770077,
+      "ended_ms": 1798594403938
     }
   ],
   "candidate_counts": {
-    "eligible": 8,
-    "tests": 4,
+    "eligible": 16,
+    "import": 2,
+    "tests": 7,
     "target_tests": 1,
-    "import": 1,
     "old_tests": 1
   }
 }
