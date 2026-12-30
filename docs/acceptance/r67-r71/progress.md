@@ -394,3 +394,35 @@ shasum -a 256 "$helper"
 
 - 原生合成场景设 8192，正式串口路径设 65536，两个配置摘要不能相互作证。原 9cb7eeb 保留为历史兼容性结果。采用正式上限后，仍要求每次操作 120000 毫秒、预算负控仅一个模型请求。分别从原生控制与串口合成任务交叉核对程序、配置、适配器、执行器、Pi 的 Node 及退出清理。执行 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_native r67_r71.test_local_native -q)`，旧版各场景观察到 8192，修正后 26 项通过。此处只做协议和身份预检，须在 F 冻结后另验 R71。
 - 切换工作树源码后，现有执行器提交标识不会随产品改变，工作树源码却会进入基线客机。旧 B 二进制搭配另一份源码清单被启动检查拒绝。准备按已冻结的完整提交读取产品原始字节，保持受信执行和判题输入不变。先验证读入路径，覆盖交替取 B、C、B，新增和删除文件、模式变化、未提交文件、链接、错误对象与过期受信输入。首次用旧支持文件时发现工作树变化未拦截，补入二次核对后通过。用 7bf7865 重建 268 个输入，逐一等于先前 B 的清单。真实 C 仍须等 D 后提出。
+
+## 后备来源 7、8、9 的独立复核
+
+以下均早于正式登记。不改变三份既有队列，实际新增合格 L4 为零。三个来源均有先前的审核记录和外部获取限制，不能用后续复核覆盖首次失败。
+
+| 来源 | 原件及过程 | 可复算结论 |
+|---|---|---|
+| 7 | 唯一仅剩原生依赖问题的输入只核了 Linux 包目录，读取 150,837 字节，未安装。两份展开内容分别为 50,232,618 和 121,609,548 字节，加上 pytest 共 173,356,980 字节 | 单个必需动态库已有 106,825,154 字节，大于单份依赖树 67,108,864 字节上限。依据摘要 bffb49b1f77f7ea798f132fc753425532929160d16fd2ab31d489b985dc13268 |
+| 8 | 先前 102 条未审元数据经筛得到 26 条，涉及 25 个独立 PR。新计划 0ee808652fc858cd681fc21d2b4288b0e4b0e22539239f1b404411c3a1a2e52f。18 个通过测试补丁审核。生产补丁末个区间 HTTP/2 出错，保留中断，已完成的 14 个区间当时只保留摘要。恢复方法 ff829f50c2f7479f8dbc5eaea2f0b96163065071d0cbef7943a2a1817aeb2fcf 严格核对原 14 个摘要并补齐第 15 个，按组保存。增量共 62 个请求含中断，保守计 422,365,077 字节 | 3 项通过生产补丁及完整测试节点审核，摘要 75f55e7d6a9116c7102201d82cc25b78f6a29f149808555681c4c2b60235e631。三份公开归档均中止于 TLS 握手，无正文。另冻方法 fd34a7378bba0efb050bda5625aa5b9381d33b2d0adbc4f6935040b919454369，使用默认协议协商分别核对一次。各有一份归档过大、文件类型不符、无可证三模块链。回执链头 92673d504b69344f2d8a72ac47405cc54d91e6a6be0a7c34ffe576b087057ef4。未保存拒收归档正文，离线重放到回执为止 |
+| 9 | 仅核查前次超过 8 MiB 的 7 个静态传输。冻结方法 91564959930bb5f6c6c769e3efd68c714a10e6ba89163bf6930eda3e7a9d964b、顺序 60607633a4b2744fd40df7c7bd0242a31be2c9a7901742e90d2e767fafc2ba09。前两份原前缀一致，达到 16 MiB，第 3 份 TLS 握手失败后停止，未重发。原回执 babe1c286d7942a9b9a1a105c27aee505f37bfc66dfceae9b68b9c7551ae997b | 仅余下第 4 至 7 份使用方法 74fdd2a7699583c026a8cc2b33303771c926f0f7b4d618375bb838d3d0a13af3 与顺序 b355b05fae37a6d3a4662b33653f0d23fe0ec498bcf4b37be781df98b0ae542c。原前缀均一致，另两份达到 16 MiB，两份完整归档分别含跳过测试或不允许的隐私内容。第 3 份仍缺证，不能计为技术失败。新回执 f1bf11fc6b2c9f27bc0b3c2476249d064b1e4eae73a148bf7342bcb86a9ed147 |
+
+复核脚本只在有原件的本机使用。实测 8 的脚本要求从初始目录调用，9 的后两份拒绝带代理变量的环境。首次调用分别触发工作目录与环境断言，即时退出。按下列入口复算，四份结果摘要与上表一致。
+
+```sh
+(
+  set -eu
+  unset MU_DEEPSEEK_API_KEY
+  p=$(command -v python3)
+  cd "$HOME/.mu-r67-private/curation"
+  shasum -a 256 reserve7-staging/separated/dependency-review/native-review/bounds/report.json
+  (
+    cd reserve8-staging
+    env -i HOME="$PWD" TMPDIR="$PWD" HTTPS_PROXY="$HTTPS_PROXY" "$p" -IBS -X utf8 ../reserve8-extra-staging/replay8r.py
+    env -i HOME="$PWD" TMPDIR="$PWD" HTTPS_PROXY="$HTTPS_PROXY" "$p" -IBS -X utf8 ../reserve8-extra-staging/archives8.py status
+  )
+  (
+    cd reserve9-staging
+    env -i HOME="$PWD" TMPDIR="$PWD" "$p" -IBS -X utf8 stopped9.py audit
+    env -i HOME="$PWD" TMPDIR="$PWD" "$p" -IBS -X utf8 suffix9.py audit
+  )
+)
+```
