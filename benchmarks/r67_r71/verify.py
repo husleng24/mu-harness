@@ -1,7 +1,7 @@
 """Read-only R67–R71 evidence replay, registration and task release gates."""
 from pathlib import Path
 
-from verify_goal import (canonical, fingerprint, integer, object_digest, parse,
+from verify_goal import (canonical, check_time, fingerprint, integer, object_digest, parse,
                          require, sha)
 from . import cases
 from .verify_evidence import (calibration, charge, choose, controls, launch,
@@ -45,7 +45,9 @@ class Audit:
                         'candidate changed after review')
             self.frozen += 1
         self.blocked = False
-        if self.tried:
+        # A protocol renewal does not consume a second amendment or move the
+        # pending position. Only the original fault can bind its replacement.
+        if self.tried and not self.prefix[-1]['id'].startswith('protocol-'):
             if self.replacements == len(self.m['replacements']):
                 self.blocked = True
                 return
@@ -97,17 +99,28 @@ class Audit:
         self.attempts.append(item)
         return position, trial, invalid
 
-    def allow_protocol(self, name):
-        require(self.remaining and not self.tried and self.authorized is not None
+    def allow_protocol(self, name, *, endpoint=None, started_ms=None):
+        require(self.remaining and not self.blocked and self.authorized is not None
                 and self.control_requests < MAX_PROTOCOL_REQUESTS
                 and name == f'protocol-{self.protocols + 1:02d}', 'protocol control unavailable')
+        if self.tried:
+            expected = 'responses' if self.remaining[0].endswith('/Codex') else 'chat'
+            require(self.tried == 1 and endpoint == expected, 'wrong replacement endpoint')
+            at = integer(started_ms, self.elapsed)
+            policy = self.m['policy']
+            end = check_time(policy, at, at)
+            prior = next(row['meter'][0] for key, row in reversed(self.checks.items())
+                         if key.startswith('protocol-') and row['meter'][0]['protocol'] == endpoint)
+            require(endpoint in self.unverified or
+                    check_time(policy, prior['settled_ms'], prior['settled_ms']) < end,
+                    'replacement identity still current')
 
-    def allow_dispatch(self, name, trial):
+    def allow_dispatch(self, name, trial, *, endpoint=None, started_ms=None):
         """Check the public release order. A private reservation is still mandatory."""
         require(self.authorized is not None and self.m['revoked_ms'] is None,
                 'case release not authorized')
         if name.startswith('protocol-'):
-            self.allow_protocol(name)
+            self.allow_protocol(name, endpoint=endpoint, started_ms=started_ms)
             require(integer(trial) == 1, 'no protocol retries')
             return
         require(not self.unverified, 'unverified service model')
@@ -124,18 +137,17 @@ class Audit:
             self.remaining.remove('R68')
             self.remaining.insert(0, 'R68')
         protocol = pin['id'].startswith('protocol-')
-        if protocol:
-            self.allow_protocol(pin['id'])
-            self.remaining.insert(0, pin['id'])
-            self.protocols += 1
-        require(self.remaining and not self.blocked and self.remaining[0] not in ARMS,
+        require(self.remaining and not self.blocked and (protocol or self.remaining[0] not in ARMS),
                 'unexpected record, missing phase or unauthorized replacement')
-        position = self.remaining[0]
+        position = f'protocol-{self.protocols + 1:02d}' if protocol else self.remaining[0]
         formal = '/' in position
         name = position.replace('/', '-') + '-' + str(self.tried + 1) if formal else position
         require(set(pin) == {'id', 'sha256'} and pin['id'] == name, 'expected ' + name)
         row = parse(artifact(self.root, name + '.json', pin['sha256']))
         require(row['id'] == name and row['pending'] == [], 'unresolved effect or wrong identity')
+        if protocol:
+            self.allow_protocol(name, endpoint=row['meter'][0]['protocol'], started_ms=row['started_ms'])
+            self.protocols += 1
         self.elapsed = integer(row['ended_ms'], integer(row['started_ms'], max(1, self.elapsed)))
         if self.stage:
             require(row['phase_sha256'] == self.m['revisions'][self.frozen - 1]['sha256'],
@@ -169,7 +181,7 @@ class Audit:
         if row.get('meter'):
             self.history.append((identity, trial, pin['sha256'], invalid, row['meter_sha256']))
         self.prefix.append(pin)
-        if not invalid:
+        if not invalid and not protocol:
             self.remaining.pop(0)
 
     def replay(self):
@@ -262,9 +274,9 @@ def next_position(root, position, trial=1):
     return review.m
 
 
-def next_protocol(root, position):
+def next_protocol(root, position, *, endpoint=None, started_ms=None):
     """Check a separately metered synthetic protocol probe, never a formal attempt."""
     review = _audit(root)
     require(position.startswith('protocol-'), 'invalid protocol position')
-    review.allow_dispatch(position, 1)
+    review.allow_dispatch(position, 1, endpoint=endpoint, started_ms=started_ms)
     return review.m

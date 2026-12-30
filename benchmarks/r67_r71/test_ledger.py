@@ -306,6 +306,22 @@ else:
         self.sent.assert_called_once()
 
     def test_formal_attempt_external_failure_and_replacement(self):
+        self._replacement()
+        self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (7, 84))
+
+    def test_replacement_probe_rechecks_accounting_in_next_window(self):
+        from .verify_plan import SERVICE_START
+        start = SERVICE_START + 2000
+        self.root = self.root / 'later'
+        self.root.mkdir()
+        self.f = Fixture(self.root, windows=[dict(start_ms=SERVICE_START, end_ms=start-1000),
+                                            dict(start_ms=start, end_ms=SERVICE_END)])
+        with patch.object(ledger, '_folder', return_value=self.root / 'private'):
+            self.book = ledger.create(self.root)
+            self._replacement(renew_at=start)
+            self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (8, 96))
+
+    def _replacement(self, *, renew_at=None):
         self.f.advance('D01/B')
         self.publish('protocol-01')
         self.book.close_reviewed()
@@ -314,6 +330,8 @@ else:
 
         def distinct_replies(*args):
             status, raw = self.send(*args)
+            if self.proof.get('identity_probe'):
+                return status, raw
             return status, packet(dict(parse(raw), id=f'reply-{self.sent.call_count}'))
 
         self.sent.side_effect = distinct_replies
@@ -360,7 +378,17 @@ else:
                     grant_sha256=object_digest('grant'), at_ms=self.f.now,
                     preflight_sha256=object_digest('check'), repair_sha256=object_digest('fix')))
                 self.f.save()
-        self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (7, 84))
+                if renew_at:
+                    self.current_trial = 1
+                    with self.assertRaisesRegex(Stopped, 'reservation'):
+                        self.probe('protocol-02')
+                    self.f.now = renew_at
+                    with self.assertRaisesRegex(Stopped, 'reservation'):
+                        self.probe('protocol-02', 'responses')
+                    self.assertEqual((self.sent.call_count, self.book.audit()['charged']), (4, 48))
+                    self.publish('protocol-02')
+                    self.book.close_reviewed()
+                    probe, = self.book.events('protocol-02')
 
     def test_two_process_owners_cannot_both_dispatch(self):
         script = """

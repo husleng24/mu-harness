@@ -184,7 +184,7 @@ class Ledger:
         review = _audit(self.root)
         self._check_plan(review)
         pos, trial = session.position, session.trial
-        review.allow_dispatch(pos, trial)
+        review.allow_dispatch(pos, trial, endpoint=session.protocol, started_ms=proof['started_ms'])
         policy = self._storage.policy
         start = integer(proof['started_ms'], max(review.elapsed, review.authorized))
         limit = integer(proof['deadline_ms'], start)

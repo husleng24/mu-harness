@@ -109,3 +109,22 @@ class Publication(unittest.TestCase):
             for now in range(window['start_ms'], window['end_ms'], 60000):
                 self.assertNotIn((now//3600000 + 8) % 24, range(9, 18))
         self.assertEqual(terms['scope_sha256'], object_digest(self.scope))
+
+    def test_local_deployment_is_a_separate_scope_with_a_fixed_grant_and_build(self):
+        approval = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
+        path = self.root/'local-consent.json'
+        path.write_bytes(approval.read_bytes())
+        local = dict(commit='c'*40, platform_sha256='a'*64, grant_sha256=plan.LOCAL_GRANT)
+        baseline = self.f.versions['B']
+        scope = dict(self.scope, local=local, grant=plan.CONSENT, baseline=baseline)
+        record.register(self.root, self.pins, scope)
+        with self.assertRaisesRegex(ValueError, 'local baseline'):
+            record.freeze(self.root, 'D', {'B': dict(baseline, executor_sha256='1'*64)}, self.f.now)
+        record.freeze(self.root, 'D', {'B': baseline}, self.f.now)
+        for item in (path, self.root/'evidence/local-scope.json'):
+            data = item.read_bytes()
+            item.write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError, 'local'):
+                verify.verify(self.root)
+            item.write_bytes(data)
+        self.assertEqual(verify._audit(self.root).m['policy']['local'], local)

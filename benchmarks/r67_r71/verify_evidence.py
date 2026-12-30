@@ -90,6 +90,9 @@ def charge(row, m, book):
 
 def calibration(data, m):
     slot = data['id'][4:]
+    local = m.get('policy', {}).get('local')
+    if local:
+        require(data['commit'] == local['commit'], 'different local calibration executor')
     require(data['slot'] == slot and data['case_sha256'] == m['tasks'][slot]['case_sha256'],
             'wrong calibration binding')
     for key in ('input_sha256', 'verifier_sha256'):

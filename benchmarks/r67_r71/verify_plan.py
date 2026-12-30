@@ -9,6 +9,7 @@ from . import cases
 # Canonical consent.json from 22849eb. The account, recipients, permitted
 # materials and exclusions are part of this grant, not just the budget.
 CONSENT = '7e3735ce4b216718676274d7db152164a26dfa1ffce63f2d141f350ffb7b3117'
+LOCAL_GRANT = '35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc'
 
 
 START = '4532ae79594d0e2ee8e0f1997cfcdef35b436264'
@@ -119,6 +120,20 @@ def registration(root, m):
     if m['revoked_ms'] is not None:
         integer(m['revoked_ms'], start)
     check_limits(m['policy'], start)
+    if 'local' in m['policy']:
+        local = m['policy']['local']
+        require(set(local) == {'commit', 'platform_sha256', 'grant_sha256'}
+                and sha(read(root/'local-consent.json')) == local['grant_sha256'] == LOCAL_GRANT,
+                'different local guest consent')
+        fingerprint(local['commit'], 40)
+        fingerprint(local['platform_sha256'])
+        scope = parse(read(root/'evidence/local-scope.json'))
+        require(object_digest(scope) == m['policy']['scope_sha256'] and scope['local'] == local
+                and scope['grant'] == CONSENT, 'different local deployment')
+        if m['revisions']:
+            require(m['revisions'][0]['versions']['B'] == scope['baseline'], 'unmeasured local baseline')
+    else:
+        require(not (root/'evidence/local-scope.json').exists(), 'missing local deployment')
     require(len(m['replacements']) <= m['policy']['max_replacements'], 'replacement limit')
     return start
 

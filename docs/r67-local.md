@@ -35,3 +35,15 @@ python3 -IBS benchmarks/r67_r71/local_inputs.py --prepare "$Q/linux"
 ```
 
 无 `--prepare` 时仅核对缓存。Linux 安装器从同一 Debian 索引对应的归档中提取为字节，只有客机执行。每份 initrd 和内核合计限定在 1535 MiB 内，同时只允许一个 `run` 目录。每个包重新启动客机，批内仅复用已校验的系统前缀。运行和判断日志留在受限内存中，临时镜像随执行退出删除。残存 `run` 或未确认的批次会阻止新执行。先核对在途进程和待确认回执，不可手动删除占位后重试。全轮结束核对没有在途和待核实效果，再移除本轮专用的 `$Q/tool` 和 `$Q/linux`，不得删除上一级的题集、回执或账本。
+
+## 预筛与登记
+
+只读状态不发外部请求。启动类操作明确指定 `--local`。省略参数不会在本机失败后转向远端。下面的启动操作各自独立，成功的作业和已经交付的审批均不可重复。
+
+```sh
+python3 -IBS benchmarks/r67_r71/desktop.py --local status
+python3 -IBS benchmarks/r67_r71/desktop.py --local demo
+python3 -IBS benchmarks/r67_r71/desktop.py --local batch --limit 1
+```
+
+先核对合成控制、机型、预检回执和每层不足的数量。对仍有缺额的层按冻结队列分批继续，直到满足 36 题。已收到整批回执但未归档时仅执行 `--local reconcile`。没有收到完整结果就停下核对。严禁将不明结果记为负例。登记前单独执行 `--local build-control`。在已测部署和合成构建匹配时，依次执行 `--local seal`、`--local register`、`--local freeze`、`--local create-ledger`，再按[单步顺序](r67-r71-service.md#r69-单步操作)逐条核对，均在操作名之前加 `--local`。每次正式执行需另有已核销的同一时窗与端点的合成身份验证。收到客户机最终字节后独立确认原始投票和净差，再向判题机开放该题的验收包。原始包、差异和逐项决定始终留在本机私有目录。

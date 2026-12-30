@@ -1,11 +1,12 @@
 """One desktop dispatch. No loops over positions, retries, implicit grading or settlement."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import stat
 
 from verify_goal import fingerprint, integer, parse, require, sha
-from . import admission, cases, cases_screen, hosted, ledger, link, service, verify
+from . import admission, cases, cases_screen, hosted, ledger, link, local_receipt, service, verify
 
 
 def _path(attempts, position, trial):
@@ -30,18 +31,22 @@ def _current(book, review, revoked):
 
 
 def run(book, position, trial, *, public, publish, vault, private_root, attempts,
-        manifest, executor, key, observed, revoked):
+        manifest, executor, key, observed, revoked, deployment=None):
     """Run an already reviewed position. Save the private originals before releasing any next step.
 
     The API credential must be removed from the process environment before invoking a job.
-    The publisher is bound to the reviewed deployment for this version. A failed attachment
-    leaves the attempt folder intact. Never use this function to finish partial receipts.
+    A local plan requires the measured deployment and no publisher. A hosted plan
+    requires the publisher bound to this version. A failure leaves the attempt folder
+    intact. Never use this function to finish partial receipts.
     """
     out = _path(Path(attempts), position, trial)
     require('MU_DEEPSEEK_API_KEY' not in os.environ and revoked() is False, 'unavailable dispatch')
     book.audit()
     review = verify._audit(book.root)
     review.allow_dispatch(position, trial)
+    local = local_receipt.select(review.m['policy'], deployment)
+    require((local is None and public is not None and callable(publish)) or
+            (local is not None and public is None and publish is None), 'ambiguous deployment')
     slot, arm = position.split('/')
     cal = review.checks['cal-'+slot]
     fingerprint(cal['bundle_sha256'])
@@ -52,8 +57,12 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
     del payload
     require(len(job) <= link.BUNDLE, 'client package too large')
 
+    journal = sha256()
+
     def record(kind, data):
-        _write(out/'events.jsonl', cases._encode([kind, data])+b'\n', append=True)
+        line = cases._encode([kind, data])+b'\n'
+        _write(out/'events.jsonl', line, append=True)
+        journal.update(line)
 
     decisions = admission.Decisions(review, position, trial, job, manifest=manifest,
                                     executor=executor, record=record)
@@ -77,13 +86,18 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
         session._current()
         return decisions.export(diff)
 
+    grading = {}
+
     def grader(raw):
+        require(type(raw) is bytes and 0 < len(raw) <= link.RECEIPT, 'invalid client receipt')
         _write(out/'client.json', raw)
         decisions.confirm(raw)
         _current(book, review, revoked)
         _, control = cases_screen.trial_grader_input(book.root, vault, private_root, position, trial)
-        require(sha(control) == cal['bundle_sha256'], 'grading bundle changed')
-        _write(out/'grading.json', cases._encode(dict(client_sha256=sha(raw), bundle_sha256=sha(control))))
+        require(0 < len(control) <= link.BUNDLE and sha(control) == cal['bundle_sha256'], 'grading bundle changed')
+        grading.update(client_sha256=sha(raw), bundle_sha256=sha(control))
+        _write(out/'grading.json', cases._encode(grading))
+        _current(book, review, revoked)
         return control
 
     # A read-only account failure cannot have started a runner or used an
@@ -96,6 +110,28 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
     intent = dict(position=position, trial=trial, plan_sha256=book.plan,
                   job_sha256=sha(job), executor_sha256=executor, started_ms=start)
     _write(out/'intent.json', cases._encode(intent))
+
+    if local is not None:
+        from . import trial_runner
+        runner = local_receipt.launch(intent, local)
+        _write(out/'runner.json', cases._encode(runner))
+        session._current()
+        native = None if decisions.entry == 'mu run' else decisions.entry
+        with local_receipt.Console(admit, session.exchange, approve, export) as console:
+            result = trial_runner.trial(deployment.client, job, console, native=native, local=deployment.local)
+        # Only the return from the first guest proves its poweroff and image
+        # cleanup. The client never receives the second guest's materials.
+        client_end = ledger._now()
+        control = grader(cases._encode(result))
+        grade = cases._encode(trial_runner.grade(deployment.client, control, result, local=deployment.local))
+        require(0 < len(grade) <= link.RECEIPT, 'invalid grader receipt')
+        received = dict(ended_ms=ledger._now(), grade_sha256=sha(grade), identity=session.identity)
+        received['desktop'] = local_receipt.proof(runner, client_end, grading, received, journal.hexdigest())
+        _write(out/'grade.json', grade)
+        _write(out/'received.json', cases._encode(received))
+        confirm(book, attempts, out.name, deployment=deployment)
+        return out.name
+
     def approved(pin, count):
         session._current()
         return publish(pin, count)
@@ -113,8 +149,8 @@ def run(book, position, trial, *, public, publish, vault, private_root, attempts
     return out.name
 
 
-def confirm(book, attempts, trial):
-    """Confirm hosted cleanup after receipt. Only job metadata and the closure log are read."""
+def confirm(book, attempts, trial, *, deployment=None):
+    """Reconcile an existing receipt only. Never execute a guest or replay a decision."""
     require(type(trial) is str and trial.count('-') == 2, 'invalid attempt name')
     slot, arm, index = trial.split('-')
     pos = slot+'/'+arm
@@ -122,14 +158,16 @@ def confirm(book, attempts, trial):
     st = out.lstat()
     require(out.name == trial and stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
             and not st.st_mode & 0o077 and not (out/'closure.json').exists(), 'unexpected trial directory')
-    intent, hosted_job, grading, receipt = [
+    review = verify._audit(book.root)
+    local = local_receipt.select(review.m['policy'], deployment)
+    intent, runner, grading, receipt = [
         cases._read(out/(name+'.json'), cases.SEAL_LIMIT)
         for name in ('intent', 'runner', 'grading', 'received')]
     closure = dict(**intent, **receipt, **grading)
     require(closure['position'] == pos and closure['trial'] == int(index)
-            and closure['plan_sha256'] == book.plan and hosted_job['run'] == receipt['desktop']['run'],
+            and closure['plan_sha256'] == book.plan == review.m['plan_sha256']
+            and runner.get('local') == local and runner['run'] == receipt['desktop']['run'],
             'unmatched attempt')
-    fingerprint(hosted_job['commit'], 40)
     for name, bound in [('job', link.BUNDLE), ('client', link.RECEIPT), ('grade', link.RECEIPT)]:
         raw = cases._read_bytes(out/(name+'.json'), bound)
         require(sha(raw) == closure[name+'_sha256'], 'changed receipt')
@@ -146,7 +184,11 @@ def confirm(book, attempts, trial):
     decisions = [json.loads(line, object_pairs_hook=cases._unique) for line in raw.splitlines()]
     require(len(decisions) <= 70*9+2 and len(events) == sum(k == 'model' for k, _ in decisions),
             'unconfirmed decisions')
-    proof = receipt['desktop']
-    hosted.confirm(hosted_job['run'], hosted_job['commit'], proof)
-    _write(out/'closure.json', cases._encode(dict(**closure, records=decisions, runner=proof,
-                                                 cleaned=True, pending=[])))
+    if local is None:
+        fingerprint(runner['commit'], 40)
+        hosted.confirm(runner['run'], runner['commit'], receipt['desktop'])
+        runner = receipt['desktop']
+    closed = dict(**closure, records=decisions, runner=runner, cleaned=True, pending=[])
+    if local is not None:
+        local_receipt.check(out, closed, journal_sha256=sha(raw))
+    _write(out/'closure.json', cases._encode(closed))

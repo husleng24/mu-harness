@@ -16,7 +16,7 @@ from .verify_plan import (CONTROLS, LIMITS, ROUND, SERVICE, SERVICE_START, SERVI
 
 
 class Fixture:
-    def __init__(self, root, *, total=100000, adopt=True, good=True):
+    def __init__(self, root, *, total=100000, adopt=True, good=True, windows=None):
         self.root = root
         self.evidence = root / 'evidence'
         self.evidence.mkdir()
@@ -28,7 +28,7 @@ class Fixture:
         self.m = deepcopy(template())
         self.m['tasks'] = cases.prepare(source, self.vault)
         self.m['policy'] = dict(**SERVICE,
-            scope_sha256=digest('policy'), window=[dict(start_ms=SERVICE_START, end_ms=SERVICE_END)],
+            scope_sha256=digest('policy'), window=windows or [dict(start_ms=SERVICE_START, end_ms=SERVICE_END)],
             rates=dict(hit=1, miss=2, output=3), reserve_rates=dict(hit=2, miss=3, output=4),
             max_input=10, max_output=10, hold_units=70, max_requests=70, max_ms=100,
             trial_units=200, total_units=total, unit_cny='0.00000001', max_replacements=1)
@@ -360,6 +360,42 @@ class Verification(unittest.TestCase):
         f.m['replacements'][0]['prior_sha256'] = '3'*64
         f.save()
         with self.assertRaisesRegex(ValueError, 'unmatched'):
+            verify(f.root)
+
+    def test_replacement_after_closed_service_window(self):
+        start = SERVICE_START + 2000
+        f = self.setup_round(windows=[dict(start_ms=SERVICE_START, end_ms=start-1000),
+                                     dict(start_ms=start, end_ms=SERVICE_END)])
+        f.advance('D01/B')
+        f.trial('D01/B', invalid=True)
+        f.save()
+        with self.assertRaises(ValueError):
+            next_protocol(f.root, 'protocol-02', endpoint='chat', started_ms=start)
+        f.m['replacements'].append(dict(position='D01/B', trial=2, plan_sha256=f.m['plan_sha256'],
+            prior_sha256=f.pins[-1]['sha256'], grant_sha256=digest('grant'), at_ms=f.now,
+            preflight_sha256=digest('tested'), repair_sha256=digest('fixed')))
+        f.save()
+        for endpoint, at in (('chat', f.now), ('chat', start-1), ('responses', start), ('chat', SERVICE_END)):
+            with self.subTest(endpoint=endpoint, at=at), self.assertRaises(ValueError):
+                next_protocol(f.root, 'protocol-02', endpoint=endpoint, started_ms=at)
+        next_protocol(f.root, 'protocol-02', endpoint='chat', started_ms=start)
+        f.now = start
+        fresh = dict(id='protocol-02', commit='2'*40, command='example', exit=0, passed=['protocol'],
+                     payload='synthetic', task_inputs=False)
+        f.cost(fresh, 1)
+        f.record(fresh)
+        f.save()
+        with self.assertRaises(ValueError):
+            next_protocol(f.root, 'protocol-03', endpoint='chat', started_ms=f.now)
+        with self.assertRaises(ValueError):
+            next_position(f.root, 'D01/B')
+        next_position(f.root, 'D01/B', 2)
+        f.trial('D01/B', 2)
+        f.save()
+        result = verify(f.root)['summary']
+        self.assertEqual((result['valid'], result['control_requests'], result['total_units']), (1, 2, 96))
+        f.change('D01-B-1', lambda row: row.update(pending=['unconfirmed']))
+        with self.assertRaisesRegex(ValueError, 'unresolved'):
             verify(f.root)
 
     def test_freeze_integrity(self):

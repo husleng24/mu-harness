@@ -6,7 +6,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from . import cases, dispatch as d, test_admission
+from . import cases, dispatch as d, local_platform, test_admission, trial_runner
+
+
+def deployment(folder):
+    return local_platform.Deployment(object(), folder, '1'*40, 'b'*64)
 
 
 class Dispatch(unittest.TestCase):
@@ -39,7 +43,7 @@ class Dispatch(unittest.TestCase):
         self.judge = ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
         self.service = ctx(patch.object(d.service, 'DeepSeek', return_value=self.session))
         self.confirm = ctx(patch.object(d.hosted, 'confirm'))
-        ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '123', 'a'*40))))
+        self.connect = ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '123', 'a'*40))))
         ctx(patch.object(d.link, 'desktop', self.desktop))
 
     def desktop(self, folder, run, mode, job, **actions):
@@ -55,6 +59,147 @@ class Dispatch(unittest.TestCase):
 
     def attempt(self):
         return d.run(self.book, 'D01/B', 1, **self.caller)
+
+    def offline(self):
+        self.deployment = deployment(self.out)
+        self.b.policy['local'] = self.deployment.binding()
+        self.caller.update(public=None, publish=None, deployment=self.deployment)
+        self.client = self.enterContext(patch.object(trial_runner, 'trial', side_effect=self.local_client))
+        self.grader = self.enterContext(patch.object(trial_runner, 'grade', return_value=self.grade))
+
+    def local_client(self, client, job, console, *, local, native):
+        self.assertEqual((client, local, native), (self.out, self.deployment.local, None))
+        self.assertEqual(job, (self.trial/'job.json').read_bytes())
+        self.assertTrue(console.admit(cases._encode(self.b.launch)))
+        self.service.call_args.kwargs['approve_body']('D01/B', 1, b'prompt')
+        self.assertEqual(console.exchange(1, b'prompt'), (200, b'reply'))
+        self.judge.assert_not_called()
+        return self.result
+
+    def test_local_two_guests_close_with_distinct_proof(self):
+        self.offline()
+        self.assertEqual(self.attempt(), 'D01-B-1')
+        self.grader.assert_called_once_with(self.out, b'judge', self.result, local=self.deployment.local)
+        self.connect.assert_not_called()
+        self.confirm.assert_not_called()
+        closure = cases._read(self.trial/'closure.json', 65536)
+        self.assertNotIn('tls', closure['desktop'])
+        self.assertRegex(closure['runner']['run'], r'^local-[a-f0-9]{64}$')
+        self.assertEqual(closure['runner']['local'], self.b.policy['local'])
+        self.assertEqual(closure['runner']['run'], closure['desktop']['run'])
+        self.assertEqual(closure['desktop']['grader_poweroff_ms'], closure['ended_ms'])
+        self.assertGreaterEqual(closure['ended_ms'], closure['desktop']['client_poweroff_ms'])
+        with self.assertRaises(FileExistsError):
+            self.attempt()
+        self.client.assert_called_once()
+        self.session.exchange.assert_called_once()
+
+    def test_local_teardown_failure_keeps_grader_sealed(self):
+        self.offline()
+        def failed(*args, **kwargs):
+            self.local_client(*args, **kwargs)
+            raise OSError('teardown')
+        self.client.side_effect = failed
+        with self.assertRaises(OSError):
+            self.attempt()
+        self.judge.assert_not_called()
+        self.grader.assert_not_called()
+        self.connect.assert_not_called()
+        self.assertFalse((self.trial/'received.json').exists())
+        with self.assertRaises(FileExistsError):
+            self.attempt()
+        self.client.assert_called_once()
+
+    def test_local_admission_vote_and_export_are_single_use(self):
+        exchange = Mock(return_value=b'reply')
+        approve, export = Mock(return_value=False), Mock(return_value=True)
+        item = dict(request=2, model=1, action=1, tool='bash', args=dict(command='check', cwd='.'))
+        with d.local_receipt.Console(lambda raw: True, exchange, approve, export) as console:
+            self.assertTrue(console.admit(b'launch'))
+            self.assertEqual(console.exchange(1, b'body'), (200, b'reply'))
+            self.assertFalse(console.authorize(item, 'a'*64))
+            self.assertTrue(console.export(b'diff'))
+        with self.assertRaises(ValueError):
+            console.exchange(2, b'extra')
+        with self.assertRaises(ValueError):
+            with d.local_receipt.Console(lambda raw: True, exchange, approve, export) as console:
+                console.admit(b'launch')
+                console.exchange(2, b'out-of-order')
+        exchange.assert_called_once_with(1, b'body')
+        approve.assert_called_once_with(item, 'a'*64)
+        export.assert_called_once_with(b'diff')
+
+    def test_local_revoke_while_loading_control_does_not_launch_grader(self):
+        self.offline()
+        stopped = False
+        self.caller['revoked'] = lambda: stopped
+        def stop(*args):
+            nonlocal stopped
+            stopped = True
+            return self.judge.return_value
+        self.judge.side_effect = stop
+        with self.assertRaisesRegex(ValueError, 'authorization changed'):
+            self.attempt()
+        self.grader.assert_not_called()
+        self.assertFalse((self.trial/'received.json').exists())
+
+    def test_local_grading_interruption_has_no_cleanup_receipt(self):
+        self.offline()
+        self.grader.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            self.attempt()
+        self.assertTrue((self.trial/'client.json').exists())
+        self.assertFalse((self.trial/'received.json').exists())
+        with self.assertRaises(FileNotFoundError):
+            d.confirm(self.book, self.out, self.trial.name, deployment=self.deployment)
+        self.grader.assert_called_once()
+        self.session.exchange.assert_called_once()
+        self.connect.assert_not_called()
+
+    def test_local_no_implicit_platform_or_fallback_before_account(self):
+        local = deployment(self.out)
+        self.caller['deployment'] = local
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.b.policy['local'] = local.binding()
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.caller.update(public=None, publish=None)
+        for item in (None, local_platform.Deployment(None, self.out, local.commit, local.platform_sha256),
+                     local_platform.Deployment(object(), self.out, local.commit, 'd'*64)):
+            self.caller['deployment'] = item
+            with self.assertRaises(ValueError):
+                self.attempt()
+        self.session.account.assert_not_called()
+        self.connect.assert_not_called()
+        self.assertFalse(self.trial.exists())
+
+    def test_local_confirmation_requires_original_intent_platform_and_journal(self):
+        self.offline()
+        self.book.status.return_value['pending'] = 'unclear'
+        with self.assertRaises(ValueError):
+            self.attempt()
+        self.book.status.return_value['pending'] = None
+        with self.assertRaises(ValueError):
+            d.confirm(self.book, self.out, self.trial.name)
+        for name, key in (('runner', 'nonce'), ('intent', 'executor_sha256')):
+            path = self.trial/(name+'.json')
+            raw = path.read_bytes()
+            path.write_bytes(cases._encode(dict(d.parse(raw), **{key: '9'*64})))
+            with self.assertRaises(ValueError):
+                d.confirm(self.book, self.out, self.trial.name, deployment=self.deployment)
+            path.write_bytes(raw)
+        path = self.trial/'events.jsonl'
+        raw = path.read_bytes()
+        path.write_bytes(raw.replace(b'"seq":1', b'"seq":2'))
+        with self.assertRaises(ValueError):
+            d.confirm(self.book, self.out, self.trial.name, deployment=self.deployment)
+        path.write_bytes(raw)
+        d.confirm(self.book, self.out, self.trial.name, deployment=self.deployment)
+        self.session.exchange.assert_called_once()
+        self.client.assert_called_once()
+        self.grader.assert_called_once()
+        self.confirm.assert_not_called()
 
     def test_readonly_account_error_has_no_dispatch_or_claim(self):
         self.session.account.side_effect = TimeoutError
@@ -131,12 +276,24 @@ class Dispatch(unittest.TestCase):
 class DesktopIntegration(unittest.TestCase):
     """Keep service, SQLite meter, decisions, offline close and public verification real."""
     def test_no_edit_without_duplicate_requests(self):
+        self.exercise(None)
+
+    def test_local_no_edit_with_genuine_meter_and_independent_replay(self):
+        self.exercise(deployment(Path('fixture-only')))
+
+    def exercise(self, local):
         from verify_goal import canonical, object_digest
-        from . import cases_assets as assets, close_trial, record, test_service, test_trace_review, test_verify
+        from . import cases_assets as assets, close_trial, record, test_service, test_trace_review, test_verify, verify_plan
 
         def fixture(root):
             f = test_verify.Fixture(root)
             f.m['policy']['max_tokens'] = 10
+            if local:
+                scope = dict(local=local.binding(), grant=verify_plan.CONSENT, baseline=f.versions['B'])
+                f.m['policy'].update(local=scope['local'], scope_sha256=object_digest(scope))
+                f.write('local-scope.json', scope)
+                public = Path(__file__).resolve().parents[2]/'docs/acceptance/r67-r71/local-consent.json'
+                (root/'local-consent.json').write_bytes(public.read_bytes())
             f.m['plan_sha256'] = test_verify.plan_digest(f.m)
             authority = d.parse((f.evidence/'authorization.json').read_bytes())
             authority.update(plan_sha256=f.m['plan_sha256'])
@@ -193,16 +350,51 @@ class DesktopIntegration(unittest.TestCase):
         ctx(patch.dict(d.os.environ, clear=True))
         ctx(patch.object(d.cases_screen, 'client_input', return_value=(release, assets.pack_client(initial, deps))))
         ctx(patch.object(d.cases_screen, 'trial_grader_input', return_value=(cal, b'judge')))
-        ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '42', 'c'*40))))
-        ctx(patch.object(d.hosted, 'confirm'))
-        ctx(patch.object(d.link, 'desktop', desktop))
+        if local:
+            def trial(folder, job, callbacks, *, local, native):
+                self.assertIsNone(native)
+                self.assertTrue(callbacks.admit(cases._encode(launch)))
+                status, answer = callbacks.exchange(1, body)
+                self.assertEqual(status, 200)
+                trace['turns'][0].update(input_sha256=d.sha(body), reply_sha256=d.sha(answer))
+                return client
+            ctx(patch.object(trial_runner, 'trial', side_effect=trial))
+            ctx(patch.object(trial_runner, 'grade', return_value=grade))
+            ctx(patch.object(d.hosted, 'connect', side_effect=AssertionError('wrong platform')))
+            ctx(patch.object(d.hosted, 'confirm', side_effect=AssertionError('wrong platform')))
+        else:
+            ctx(patch.object(d.hosted, 'connect', return_value=nullcontext((tmp, '42', 'c'*40))))
+            ctx(patch.object(d.hosted, 'confirm'))
+            ctx(patch.object(d.link, 'desktop', desktop))
         observed = {k: fx.policy[k] for k in ('model', 'api_model', 'effort', 'rates', 'reserve_rates')}
         observed.update(checked_ms=f.now, expires_ms=f.now+100)
-        name = d.run(book, 'D01/B', 1, public=tmp, publish=Mock(), vault=f.vault,
+        name = d.run(book, 'D01/B', 1, public=None if local else tmp, publish=None if local else Mock(),
+                     deployment=local, vault=f.vault,
                      private_root=tmp, attempts=tmp, manifest=version['source_sha256'],
                      executor=version['executor_sha256'], key=fx.key, observed=observed, revoked=fx.revoked)
         self.assertEqual(book.status()['open'], ('D01/B', 1))
         options = dict(relevance=labels, terminal='completed', interventions=0, book=book)
+        if local:
+            path = tmp/name/'closure.json'
+            raw = path.read_bytes()
+            for key in ('client_poweroff_ms', 'grader_poweroff_ms', 'transcript_sha256'):
+                closure = d.parse(raw)
+                closure['desktop'][key] = 1
+                path.write_bytes(cases._encode(closure))
+                with self.assertRaises(ValueError):
+                    close_trial.close(f.root, tmp, name, **options)
+                self.assertEqual(book.status()['open'], ('D01/B', 1))
+            path.write_bytes(cases._encode(dict(d.parse(raw), desktop=tls, runner=tls)))
+            with self.assertRaisesRegex(ValueError, 'trial review'):
+                close_trial.close(f.root, tmp, name, **options)
+            path.write_bytes(raw)
+            for original in ('runner.json', 'intent.json', 'grading.json', 'received.json', 'events.jsonl'):
+                saved = tmp/name/original
+                contents = saved.read_bytes()
+                saved.write_bytes(contents+b' ')
+                with self.assertRaisesRegex(ValueError, 'private receipts'):
+                    close_trial.close(f.root, tmp, name, **options)
+                saved.write_bytes(contents)
         first = close_trial.close(f.root, tmp, name, **options)
         self.assertEqual(first, close_trial.close(f.root, tmp, name, **options))
         self.assertFalse(first['attempt']['success'])

@@ -28,7 +28,8 @@ def policy(scope):
         right = min(plan.SERVICE_END, start+25*hours)
         if left < right:
             intervals.append(dict(start_ms=left, end_ms=right))
-    return dict(**plan.SERVICE, **plan.LIMITS, max_input=1048576, max_output=393216,
+    deployment = {'local': scope['local']} if 'local' in scope else {}
+    return dict(**plan.SERVICE, **plan.LIMITS, **deployment, max_input=1048576, max_output=393216,
                 max_tokens=65536, unit_cny='0.00000001', hold_units=plan.MAX_HOLD_UNITS,
                 rates=dict(hit=2, miss=100, output=400), reserve_rates=plan.PRICE_CEILING.copy(),
                 scope_sha256=object_digest(scope), window=intervals)
@@ -129,7 +130,10 @@ def register(root, pins, scope):
                 grant_sha256=sha(grant))
     data = _json(auth)
     m['authorization_sha256'] = sha(data)
-    return _publish(root, audit, 'manifest.json', _json(m), {'authorization.json': data})
+    files = {'authorization.json': data}
+    if 'local' in terms:
+        files['local-scope.json'] = _json(scope)
+    return _publish(root, audit, 'manifest.json', _json(m), files)
 
 
 def freeze(root, stage, versions, at_ms, *, prediction=None):

@@ -98,6 +98,8 @@ def calibration_record(root, vault, private_root, slot, receipt, proof):
     fingerprint(proof['closure_sha256'])
     name = 'cal-' + slot
     review = verify.Audit(Path(root)).replay()
+    if 'local' in review.m['policy']:
+        _require(proof['run'].startswith('local-'), 'expected local guest receipt')
     start = integer(proof['started_ms'], review.elapsed)
     end = integer(proof['ended_ms'], start)
     grant, bundle = cases_screen.grader_input(root, vault, private_root, slot)

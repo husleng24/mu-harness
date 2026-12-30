@@ -1,19 +1,16 @@
-"""Build and boot a disconnected synthetic R71 client image on a non-root Linux KVM runner."""
+"""Build and boot a disconnected synthetic R71 client image on KVM or explicitly selected local TCG."""
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 AMD64 = ROOT/'tests/guest/amd64'
 sys.path[:0] = [str(ROOT/'benchmarks'), str(AMD64)]
 import matrix
-from r67_r71 import native_image
+from r67_r71 import calibration, native_image
 
 RUNTIME = ('check_execution.py', 'check_collect.py', 'check_channel.py', 'check_delivery.py',
            'client.py', 'supervisor.py')
@@ -73,33 +70,24 @@ def receipts(raw, code, pin):
     return dict(synthetic=True, log_sha256=report['log_sha256'], cleaned=True, controls=rows)
 
 
-def run(inputs, cache, client):
-    if os.getuid() == 0 or not os.access('/dev/kvm', os.R_OK | os.W_OK):
-        raise SystemExit('requires a non-root KVM runner')
-    args = matrix.boot.command(8192, 2, None, kvm=True)
-    kernel = next(pin for pin, name in map(str.split, (AMD64/'alpine.lock').read_text().splitlines())
-                  if name == 'vmlinuz-virt')
+def run(inputs, cache, client, *, local=None):
+    """Require all three native controls and confirmed shutdown in the selected deployment."""
     files = sources()
     manifest = {name: [mode, len(data), matrix.launch.digest(data)] for name, (mode, data) in files.items()}
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)
-        (folder/'kernel').write_bytes(matrix.launch.checked(inputs/'inputs/vmlinuz-virt', kernel))
-        with (folder/'initrd.cpio').open('x+b') as stream:
-            _, seen = matrix.base_image(stream, files, manifest, inputs, install=True)
-            image = matrix.launch.Initramfs(stream)
-            image.seen = seen
-            pin = native_image.install(image, cache, client)
-            image.add('suite', 0o100644, b'r71\n')
-            image.add('job', 0o100755, JOB)
-            image.add('privileged', 0o100600)
-            image.finish()
-            stream.seek(0)
-            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-        proc = subprocess.run(args, cwd=folder, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=900)
-        result = receipts(proc.stdout, proc.returncode, pin)
-        return dict(result, image_sha256=digest, runtime_sha256=matrix.launch.digest(matrix.canonical(manifest)))
+    with calibration._system(inputs, files, manifest, local) as (args, folder, stream, _, seen):
+        args[args.index('file:receipt')] = 'null'
+        image = matrix.launch.Initramfs(stream)
+        image.seen = seen
+        pin = native_image.install(image, cache, client)
+        image.add('suite', 0o100644, b'r71\n')
+        image.add('job', 0o100755, JOB)
+        image.add('privileged', 0o100600)
+        image.finish()
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        output, code = calibration._boot(args, folder, stream.fileno(), local=local)
+    result = receipts(output, code, pin)
+    return dict(result, image_sha256=digest, runtime_sha256=matrix.launch.digest(matrix.canonical(manifest)))
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ import stat
 import tempfile
 
 from verify_goal import canonical, fingerprint, integer, parse, sha
-from . import (admission, cases, cases_assets, grading_guest, ledger, link, native_record,
+from . import (admission, cases, cases_assets, grading_guest, ledger, link, local_receipt, native_record,
                record, trace_review, trial_record, verify, verify_plan)
 
 
@@ -44,6 +44,9 @@ def _load(vault, trial):
     _check(set(c) == _CLOSURE and c['cleaned'] is True and c['pending'] == []
            and c['position'] in cases.order()
            and c['position'].replace('/', '-')+'-'+str(integer(c['trial'], 1)) == trial)
+    if 'local' in c['runner']:
+        local_receipt.check(folder, c)
+        return saved
     proof = c['desktop']
     _check(set(proof) == {'run', 'tls', 'exchanges', 'client_sha256', 'server_sha256', 'transcript_sha256'}
            and canonical(proof) == canonical(c['runner']) and proof['tls'] == 'TLSv1.3'
@@ -108,6 +111,7 @@ def _project(audit, saved, events, relevance, terminal, interventions):
     _check(set(job) == {'case_sha256', 'input_sha256', 'deps_sha256', 'task', 'payload', 'max_tokens', 'requests'}
            and all(job[k] == cal[k] == launch[k] for k in ('case_sha256', 'input_sha256', 'deps_sha256'))
            and c['plan_sha256'] == audit.m['plan_sha256']
+           and c['runner'].get('local') == audit.m['policy'].get('local')
            and cal['bundle_sha256'] == c['bundle_sha256'] == judged['bundle_sha256']
            and type(job['task']) is str and 0 < len(job['task'].encode()) <= 16384 and '\0' not in job['task']
            and all(integer(job[k], 1) == launch['config'][k] for k in ('max_tokens', 'requests')))

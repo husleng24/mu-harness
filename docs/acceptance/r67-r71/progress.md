@@ -17,7 +17,7 @@
 先在仓库根目录执行以下**只读**检查。确认现行用户授权、工作树与远端作业后再接续。第一条命令不访问账户或远端，第二条预计返回 1。
 
 ```sh
-python3 -IBS benchmarks/r67_r71/desktop.py status
+python3 -IBS benchmarks/r67_r71/desktop.py --local status
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
@@ -164,3 +164,9 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```sh
 (cd benchmarks && python3 -BS -m unittest r67_r71.test_local_inputs r67_r71.test_local_guest clients.test_runner_inputs r67_r71.test_screening_runner r67_r71.test_calibration r67_r71.test_trial_runner r67_r71.test_desktop -q)
 ```
+
+## 本机生产入口与独立判分
+
+在本地客机实际从源构建 μ，使用固定的合成输入，只有收到真实失败和文件内容后才提出修改。五次合成决策、三次逐项审批、一次单独导出及新客机独立判题[通过](evidence/tcg-smoke.log)。已重建一致的交付，目标 1/1，旧测 1/1。两台先后关机，镜像均已清理。总耗时 321.62 秒。实测生产和传输二进制及输入清单与此前的托管合成记录相同。尚未将控制计作正式试次。
+
+已将本机部署和附加授权纳入登记和回放。桌面记录每次启动、客户机关机和判题机关机的证据，按部署区分本地串口与托管 TLS。离线复现了替代位置跨服务时窗时既有身份过期且新探针被拒绝，在原审批仍有效时允许仅为该端点进行独立计量的身份核验。补测了错误端点、重复探针和未核销等拒绝情形。采用“独立重放”一节的联合命令，工作树 395 项通过，无真实账户访问。首次筛选前先执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local status`，未登记时基线为空。

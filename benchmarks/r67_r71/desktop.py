@@ -18,25 +18,43 @@ BUILD_LOG = 'b9ce464aa9d09a7402a8105b8a6bdc8c20074dc065d5631b9b0e301e3f07d857'
 ROOT_EVIDENCE = ROOT/'docs/acceptance/r67-r71'
 
 
-def baseline(runner):
+def baseline(runner, deployment=None):
     """Check the measured B executable against the exact source inventory before registration."""
-    deployment = prepare_hosted.preflight(runner.public, 'mu')
+    if deployment is None:
+        measured = prepare_hosted.preflight(runner.public, 'mu')
+    else:
+        from r67_r71 import local_platform
+        measured = local_platform.executor(deployment)
     raw = verify_plan.read(runner.root/'evidence/trial-demo3.log')
     require(sha(raw) == BUILD_LOG, 'unreviewed B build')
     prefix = b'R67 synthetic trial PASS '
     receipt, = [parse(line[len(prefix):]) for line in raw.splitlines() if line.startswith(prefix)]
     expected = dict(entry='mu run', model=verify_plan.SERVICE['api_model'], effort='high',
                     max_tokens=65536, requests=70, timeout_ms=120000, check_fd=True, collector=True, store=True)
-    require(receipt['config'] == expected and receipt['manifest_sha256'] == deployment['manifest_sha256'],
+    require(receipt['config'] == expected and receipt['manifest_sha256'] == measured['manifest_sha256'],
             'B configuration or source changed')
+    if deployment is not None:
+        control = parse(verify_plan.read(runner.root/'evidence/local-build.json'))
+        require(control == dict(local=deployment.binding(), executor=measured, version=receipt,
+                                synthetic=screening_runner.SYNTHETIC, cleaned=True),
+                'unverified local B or changed build')
     version = dict(commit=BASELINE, entry='mu run', source_sha256=receipt['manifest_sha256'],
                    binary_sha256=receipt['binary_sha256'], product_sha256=receipt['product_sha256'],
-                   config_sha256=object_digest(expected), executor_sha256=deployment['executor_sha256'])
+                   config_sha256=object_digest(expected), executor_sha256=measured['executor_sha256'])
     verify_plan.version_id(version, 'B')
     return version
 
 
-def _scope(runner):
+def _scope(runner, deployment=None):
+    require(runner._demo() == (deployment.platform_sha256 if deployment else None),
+            'different calibration platform')
+    if deployment is not None:
+        from r67_r71 import local_platform
+        measured = local_platform.executor(deployment)
+        return dict(grant=record.CONSENT, queues=screening_runner.QUEUES, demo=screening_runner.SYNTHETIC,
+                    local=deployment.binding(), calibration=measured['calibration'], grader=measured['grader'],
+                    baseline=baseline(runner, deployment), platform=local_platform.PLATFORM,
+                    approvals='per action on public copy, separate export to independent grader')
     guest = prepare_hosted.preflight(runner.public, 'calibrate')
     return dict(grant=record.CONSENT, queues=screening_runner.QUEUES, demo=screening_runner.SYNTHETIC,
                 template=guest['template'], calibration=guest['manifest_sha256'], grader=guest['grader_sha256'],
@@ -44,7 +62,7 @@ def _scope(runner):
                 approvals='per action on public copy, separate export to independent grader')
 
 
-def enroll(runner, step):
+def enroll(runner, step, deployment=None):
     """Seal, register and freeze are separate local transitions, all gated by actual guest closures."""
     runner._consent()
     require(not os.path.lexists(runner.pending), 'unfinished screening')
@@ -52,7 +70,7 @@ def enroll(runner, step):
         runner._demo()
         runner._history()
         queues = screening_runner.QUEUES
-        scope = _scope(runner)
+        scope = _scope(runner, deployment)
         if step == 'seal':
             runner._unregistered()
             pins = cases_registration.prepare(runner.base, queues)
@@ -76,7 +94,7 @@ def _unfiled(runner, review):
     return None
 
 
-def status(runner):
+def status(runner, *, local=False):
     """Do not open sealed cases, consult the account, or inspect any previous round."""
     review = verify._audit(runner.root)
     result = review.report()
@@ -84,15 +102,15 @@ def status(runner):
     state = ledger.Ledger(runner.root).status() if os.path.lexists(ledger._folder()) else None
     return dict(status=result['status'], first_missing=result['missing'][:4], valid=summary['valid'],
                 screening=runner.status(), unfiled_calibration=_unfiled(runner, review),
-                ledger=state, baseline=baseline(runner))
+                ledger=state, baseline=review.versions.get('B') if local else baseline(runner))
 
 
-def _active(runner):
+def _active(runner, deployment=None):
     runner._consent()
     require(not os.path.lexists(runner.pending), 'confirm pending job first')
     review = verify._audit(runner.root)
     require(not _unfiled(runner, review), 'file completed calibration before advancing the ledger')
-    scope = _scope(runner)
+    scope = _scope(runner, deployment)
     require(review.authorized and review.stage == 'D' and review.m['policy'] == record.policy(scope)
             and review.versions['B'] == scope['baseline'], 'missing or different B freeze')
     return review
@@ -100,10 +118,31 @@ def _active(runner):
 
 def operate(runner, args, key=None):
     step = args.action
+    local = getattr(args, 'local', False)
     if step == 'status':
-        return status(runner)
+        return status(runner, local=local)
+    deployment = None
+    if local and step not in ('reconcile', 'file-calibration'):
+        from r67_r71 import local_platform
+        runner._consent()
+        deployment = local_platform.measure(runner.root)
+    if step == 'build-control':
+        from r67_r71 import local_platform, trial_demo
+        require(deployment and runner._demo() == deployment.platform_sha256, 'local demo required')
+        with record._locked(runner.base):
+            runner._unregistered()
+            output = runner.root/'evidence/local-build.json'
+            require(not os.path.lexists(output) and not os.path.lexists(runner.pending), 'existing control')
+            raw = screening_runner._checked(runner.base/'synthetic.blob', screening_runner.SYNTHETIC)
+            executor = local_platform.executor(deployment)
+            version = trial_demo.exercise(deployment.client, raw, local=deployment.local)
+            require(executor == local_platform.executor(deployment)
+                    and local_platform.measure(runner.root) == deployment, 'changed guest')
+            record._store(output, record._json(dict(local=deployment.binding(), executor=executor,
+                          version=version, synthetic=screening_runner.SYNTHETIC, cleaned=True)))
+            return baseline(runner, deployment)
     if step in ('seal', 'register', 'freeze'):
-        return enroll(runner, step)
+        return enroll(runner, step, deployment)
     if step == 'reconcile':
         return runner.reconcile()
     if step == 'archive-unopened':
@@ -111,10 +150,12 @@ def operate(runner, args, key=None):
     if step in ('demo', 'batch', 'calibrate'):
         runner._consent()
         if step == 'calibrate':
-            _active(runner)
+            _active(runner, deployment)
             ledger.Ledger(runner.root).audit()
-        prepare_hosted.preflight(runner.public, 'calibrate')
         name = 'cal-'+args.slot if step == 'calibrate' else step
+        if deployment is not None:
+            return runner.run_local(name, **deployment.screening(), limit=getattr(args, 'limit', None))
+        prepare_hosted.preflight(runner.public, 'calibrate')
         publish = partial(prepare_hosted.publish, runner.public, 'calibrate', current=runner._consent)
         return runner.run(name, publish=publish, limit=getattr(args, 'limit', None))
     if step == 'file-calibration':
@@ -122,15 +163,15 @@ def operate(runner, args, key=None):
         return record.append(runner.root, pin, files)['missing'][:2]
     attempts = runner.base.parent/'attempts'
     if step == 'confirm':
-        dispatch.confirm(ledger.Ledger(runner.root), attempts, args.name)
+        dispatch.confirm(ledger.Ledger(runner.root), attempts, args.name, deployment=deployment)
         return dict(confirmed=args.name)
     with record._locked(runner.base):
-        return _metered(runner, attempts, args, key)
+        return _metered(runner, attempts, args, key, deployment)
 
 
-def _metered(runner, attempts, args, key):
+def _metered(runner, attempts, args, key, deployment=None):
     step = args.action
-    review = _active(runner)
+    review = _active(runner, deployment)
     if step == 'create-ledger':
         return ledger.create(runner.root).audit()
     require(review.remaining and review.remaining[0].endswith('/B'), 'complete calibration before model access')
@@ -152,8 +193,9 @@ def _metered(runner, attempts, args, key):
     require(args.position.endswith('/B'), 'expected diagnostic B')
     attempts.mkdir(mode=0o700, exist_ok=True)
     version = review.versions['B']
-    name = dispatch.run(book, args.position, args.trial, public=runner.public,
-                        publish=partial(prepare_hosted.publish, runner.public, 'mu', current=runner._consent),
+    publish = None if deployment else partial(prepare_hosted.publish, runner.public, 'mu', current=runner._consent)
+    name = dispatch.run(book, args.position, args.trial, public=None if deployment else runner.public,
+                        publish=publish, deployment=deployment,
                         vault=runner.vault, private_root=runner.base, attempts=attempts,
                         manifest=version['source_sha256'], executor=version['executor_sha256'],
                         key=key, observed=observed, revoked=revoked)
@@ -165,10 +207,11 @@ def main():
     # No subprocess inherits the model credential, including git, gh and key generation.
     key = os.environ.pop('MU_DEEPSEEK_API_KEY', None)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--local', action='store_true', help='select the disconnected local TCG deployment')
     parser.add_argument('--public', type=Path, default=ROOT/'build-r67/public')
     steps = parser.add_subparsers(dest='action')
     parser.set_defaults(action='status')
-    for action in ('status', 'seal', 'register', 'freeze', 'create-ledger', 'demo', 'reconcile'):
+    for action in ('status', 'seal', 'register', 'freeze', 'create-ledger', 'demo', 'reconcile', 'build-control'):
         steps.add_parser(action)
     steps.add_parser('batch').add_argument('--limit', type=int, required=True)
     for name in ('calibrate', 'file-calibration'):

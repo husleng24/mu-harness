@@ -76,3 +76,38 @@ class Desktop(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.task('demo')
         self.f.publish.assert_not_called()
+
+    def test_local_uses_one_measured_platform_and_no_publisher(self):
+        from . import local_platform as local
+        approval = d.ROOT_EVIDENCE/'local-consent.json'
+        (self.root/approval.name).write_bytes(approval.read_bytes())
+        f = self.f
+        deployment = local.Deployment(f, f.home/'inputs', '1'*40, '2'*64)
+        measure = self.enterContext(patch.object(local, 'measure', return_value=deployment))
+        executor = dict(self.deployment, calibration='f'*64, grader='c'*64)
+        self.enterContext(patch.object(local, 'executor', return_value=executor))
+        self.enterContext(patch('r67_r71.calibration.worker', side_effect=f.worker))
+        version = d.parse(self.log.read_bytes().split(b'R67 synthetic trial PASS ')[1])
+        build = self.enterContext(patch('r67_r71.trial_demo.exercise', return_value=version))
+        self.assertIsNone(self.task('status', local=True)['baseline'])
+        measure.assert_not_called()
+        self.task('demo', local=True)
+        with self.assertRaisesRegex(ValueError, 'different calibration platform'):
+            self.task('seal')
+        with self.assertRaises(FileNotFoundError):
+            self.task('seal', local=True)
+        expected = self.task('build-control', local=True)
+        build.assert_called_once()
+        with self.assertRaisesRegex(ValueError, 'existing control'):
+            self.task('build-control', local=True)
+        for count in (24, 6, 6):
+            self.assertEqual(self.task('batch', local=True, limit=36)['events'], {'eligible': count})
+        for name in ('seal', 'register', 'freeze', 'create-ledger'):
+            self.task(name, local=True)
+        self.assertEqual(self.task('status', local=True)['baseline'], expected)
+        self.task('calibrate', slot='D01', local=True)
+        self.assertEqual(self.task('file-calibration', slot='D01', local=True)[0], 'D01/B')
+        measure.return_value = local.Deployment(f, f.home/'inputs', '1'*40, '3'*64)
+        with self.assertRaisesRegex(ValueError, 'different calibration platform'):
+            self.task('probe', local=True)
+        self.f.publish.assert_not_called()

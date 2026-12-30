@@ -8,12 +8,12 @@ def reconcile(book, position, commit, *, started_ms, identity):
     """Publish exactly one already settled probe or leave it open if its effects are unclear."""
     fingerprint(commit, 40)
     audit = verify._audit(book.root)
-    audit.allow_protocol(position)
     status = book.status()
     require(status['open'] == (position, 1) and status['pending'] is None, 'unfinished protocol billing')
     events = book.events(position)
     event, = events
     endpoint = event['protocol']
+    audit.allow_protocol(position, endpoint=endpoint, started_ms=started_ms)
     official = event['model_identity'] in ('mapped', 'version')
     body = service.probe(endpoint, audit.m['policy'])
     require(event['body_sha256'] == sha(body) and event['id'] == position+'-1-req1'
@@ -45,7 +45,8 @@ def reconcile(book, position, commit, *, started_ms, identity):
 def observe(book, position, commit, *, key, observed, revoked, protocol):
     """One explicit request after registration, current terms and account review."""
     fingerprint(commit, 40)
-    manifest = verify.next_protocol(book.root, position)
+    start = ledger._now()
+    manifest = verify.next_protocol(book.root, position, endpoint=protocol, started_ms=start)
     require(manifest['revisions'], 'freeze the baseline before paid controls')
     body = service.probe(protocol, manifest['policy'])
 
@@ -53,7 +54,6 @@ def observe(book, position, commit, *, key, observed, revoked, protocol):
         require(name == position and seq == 1 and candidate == body, 'different probe')
         return sha(candidate)
 
-    start = ledger._now()
     session = service.DeepSeek(book, position, key=key, observed=observed, started_ms=start,
                                approve_body=approve, revoked=revoked, protocol=protocol)
     session.account()

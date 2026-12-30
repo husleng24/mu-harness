@@ -7,7 +7,7 @@ from verify_goal import fingerprint, object_digest, require, sha
 from . import calibration, local_guest, local_inputs, prepare_hosted, trial_runner, verify_plan
 
 ROOT = Path(__file__).resolve().parents[2]
-GRANT = '35e39fa7c76f3f603862cc04e56c40bcd7108a970ed333d67cf2df516e0b93cc'
+GRANT = verify_plan.LOCAL_GRANT
 BINARY = 'e82236300183a6eaba180b30dfea07b05e68647bd9820e783679089a497eb4a5'
 FIRMWARE = 'dfcd9199b7cf25a4834db415aaa5e2d07eef55afa6139653f805687da4ea89bd'
 LIBRARIES = '6590410ae66daf89e5fb7f6a3beea3a2323d6f624109cf8151d0750d29b1eed3'
@@ -64,6 +64,9 @@ class Deployment:
         return dict(local=self.local, client=self.client, commit=self.commit,
                     platform_sha256=self.platform_sha256)
 
+    def binding(self):
+        return dict(commit=self.commit, platform_sha256=self.platform_sha256, grant_sha256=GRANT)
+
 
 def measure(root):
     local, client = tools(root)
@@ -71,3 +74,15 @@ def measure(root):
     pin = object_digest(dict(platform=PLATFORM, grant=GRANT, qemu=BINARY, firmware=FIRMWARE,
                              libraries=LIBRARIES, cache=CACHE, executor=executor, commit=commit))
     return Deployment(local, client, commit, pin)
+
+
+def executor(deployment):
+    """Identify the serial executor and the bytes actually entering each guest."""
+    commit, code = _committed(('benchmarks/r67_r71/trial_runner.py', *trial_runner.GRADER))
+    def digest(files):
+        return object_digest(trial_runner.inventory(files))
+    inputs = {path: (0o100644, (ROOT/path).read_bytes()) for path in calibration.SOURCES}
+    guest = dict(calibration=digest(inputs), grader=digest(trial_runner.sources(True)),
+                 manifest_sha256=digest(trial_runner.sources(False)))
+    guest['executor_sha256'] = object_digest([deployment.binding(), commit, code, guest])
+    return guest

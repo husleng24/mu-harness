@@ -199,7 +199,7 @@ class DeepSeek:
                     'different protocol or task')
         status = book.audit()
         review = _audit(book.root)
-        review.allow_dispatch(position, trial)
+        review.allow_dispatch(position, trial, endpoint=protocol, started_ms=started_ms)
         self._binding = ledger._binding(review)
         p = self._policy = review.m['policy']
         require(review.elapsed <= started_ms <= ledger._now() and review.authorized <= observed['checked_ms']
