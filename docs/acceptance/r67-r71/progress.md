@@ -21,7 +21,7 @@ python3 -IBS benchmarks/r67_r71/desktop.py --local status
 python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 ```
 
-用户追加了[本地 QEMU 授权](local-consent.json)，从本机离线校准继续。历史托管作业只证明此前控制。停止连接临时端点，不更改远端。专用目录及校验和见[本地复现](../../r67-local.md)。加入本机部署后，当前源码与旧托管模板不再相同，旧托管发布预检必须拒绝。平台改变前，未发出任何付费请求。本地缓存、[对齐后的原生控制](#对齐-pi-和-codex-的实际启动)和[5461966 装配复测](#5461966-上的-μ-装配复测)已通过。已冻结三批中的 L4 全部筛完，仍缺 6 道。下一步先核对以下缓存与[已确认的预筛证据](#复算三批预筛)，独立准备新来源并事前冻结新增队列及清单。未补足前不封存、不派发。
+用户追加了[本地 QEMU 授权](local-consent.json)，从本机离线校准继续。历史托管作业只证明此前控制。停止连接临时端点，不更改远端。专用目录及校验和见[本地复现](../../r67-local.md)。加入本机部署后，当前源码与旧托管模板不再相同，旧托管发布预检必须拒绝。平台改变前，未发出任何付费请求。本地缓存、[对齐后的原生控制](#对齐-pi-和-codex-的实际启动)和[5461966 装配复测](#5461966-上的-μ-装配复测)已通过。已冻结三批中的 L4 全部筛完，仍缺 6 道。下一步先核对以下缓存与[已确认的预筛证据](#复算三批预筛)，按[继续位置](#继续位置)准备新来源并事前冻结新增队列及清单。未补足前不封存、不派发。
 
 ```sh
 python3 -IBS benchmarks/r67_r71/local_inputs.py "$HOME/.mu-r67-private/qemu/linux"
@@ -477,3 +477,45 @@ PY
 已完成 `python3 -IBS benchmarks/r67_r71/desktop.py --local build-control`。从 Git 提交 54619667c2d1ab3f6590ee1e1fdb659eddc7ce00 取得输入，复用 7bf7865 上已核验的两份只读 Linux 程序。合成控制在断网客机中以五次决策完成修复和复测，审批后导出，另一个客机重建并核验目标和旧测，均确认回收。共 108.35 秒。本次没有重新编译或下载。新旧两份控制的配置、来源清单、两份程序、校准、判题和平台摘要逐一相同，变更仅限执行器测量的提交及摘要。当前[构建回执](evidence/local-build.json) SHA-256 为 a242d66666b998ac336e539c8c6a112f96fd798a2912d5e4620d245c6ad9488f。
 
 按[只读复算](#独立预筛回执)再次核验 64 份回执，结果与原汇总逐项一致。桌面状态无正式账本、无试次、无待归档校准、无在途客机或未决效果。预检通过不等于 B 已冻结。独立运行总检及 `python3 -IBS benchmarks/r67_r71/positions.py docs/acceptance/r67-r71` 均返回 1，机器摘要与重算相同，尚缺 106 项，第一项是计划登记及授权绑定。各阶段仍为 0/20、0/16、0/24。没有动用本轮 ¥100。
+
+## 原始缺陷与完整测试的补充审核
+
+[Berth core](https://huggingface.co/datasets/JayPatel2574/berth/tree/a5cc5b1a5c564ab8bbd3f8c37e5554efc7e805a9) 仅核原始 issue 元数据，未取项目归档。301 条中 10 条满足三份生产文件初筛，5 条超过数量预筛值，2 条涉及删测或不稳定记录，其余 3 条缺合规的 pytest 节点。按顺序审核，0 条可入列。对数量超限的 5 条单独核对，3 条仍超过列表字节限制，1 条有删测或不稳定记录，另 1 条缺完整问题描述。5 条同时有节点格式问题。原始排除结论未变。
+
+| 审核 | 方法 SHA-256 | 排除记录 SHA-256 | 汇总 SHA-256 |
+|---|---|---|---|
+| 13，顺序 c39d6625b56456c03dff93550ec8cb29d9611766a755676297e30b5ef290e599 | cc23134b37eaa886378bd6d0c000fb4f4535140c4e18f7e967d97cd6d95255db | 9fae36b6faae99da0fceed86f2aa329d6f9f140f3ec8cf13f2e376812502bb45 | d660e1c43b1ea407c9cc151f27f44ce5b2775d43ced3cd528ff33c4923e4ae9f |
+| 13，独立复算超限组 | b69d778df841903be5940bc5955e66ec0053423f75065e2ba1fb75f7ca56c36c | b19eac6c29c7be3d71a5de6f09b39cb300ddc2ba19e786ee982afac332387786 | 67f1b9109a028d010a0d4919ce770f0044ee5774b2fd0d3dbf376d939e46e9dc |
+
+[SWE-Next 的字段说明](https://huggingface.co/datasets/TIGER-Lab/SWE-Next/blob/main/README.md)列明问题描述由差异和执行证据生成，未提供可独立核实的原始问题陈述。本轮未取该来源的题目。两份 Berth 统计已在本机复算。
+
+```sh
+(
+  set -eu
+  cd "$HOME/.mu-r67-private/curation/reserve13-staging"
+  env -i HOME="$PWD" TMPDIR="$PWD" /opt/homebrew/bin/python3 -IBS diagnose13.py
+  env -i HOME="$PWD" TMPDIR="$PWD" /opt/homebrew/bin/python3 -IBS sensitivity13.py verify
+)
+```
+
+### 更大测试集的六份新输入
+
+来源 12 仅核对此前未入队、未取过归档的记录。原始 SWE-rebench 与完整索引去重后的新增部分各 1 份，额外来源 4 份。保留三份实改生产文件及其调用链证据、完整测试节点表、每份列表规范 JSON 32768 字节、旧测原 JSON 小于 30000 字节和既有时限。考察 2 份超过 12 项目标测试和 4 份超过 180 项旧测的输入，无删测。方法 37f681f449614d1d6f6bf0175d6471f8e499aa394966cd6a0ffdd4983f84d2f6，聚合 6ba4ac3904c05e45c0b02cb8bf9c676271775bec7d9f9cd7c128654c3213aa78，顺序 98424982608ab9ca18be576db8756d34080e3e7d246fdaa9ac4280d2329da882。复核时直接把方法行与汇总行一起读为单个 JSON，解析失败。改为分别核对独立方法文件、汇总文件和下列回执重放。没有据此重发网络请求。
+
+六份静态归档各取一次，共计 9,016,097 字节。首项后读回时发现旧读取器复制了上次的全局方法摘要。保留首项，修正绑定顺序，仅继续后五项。初始代码 b016f408c6e95e77258ac8834c6b83cc30787d75da6c9366a56ee6519af97a22、规则 20aa10b8dd2a5e829a9422e85217f676748513e8a692b0a842f276ddf8c668d2。修复代码 92110fb175ed028ae50dc5318c14476da456ffb9114a9157f6a4183a76893b1f、规则 248fdcf5dfe3aeedd0d1db4031e1196f175628469d758c2be6700d05f83e1cb3。两份缺可证的三模块调用链，其余分别为未知测试节点、非常规文件、归档超限和静态源码核验未决。最后一项已收到完整归档，不能据此判定上游项目失败。0 份进入队列。汇总 d354a132d0f1166fedadad7fdef1a1fdfff9fe91755ad18fbe3900a949cb1a7b，链头 eab38c2d81d07d8d50560403e0cd3035cd4734fa6104915a159e9b9a86e57915。独立复算一致。拒收归档不保留正文，重放仅核对元数据、传输记录与静态审核回执。
+
+```sh
+(
+  set -eu
+  cd "$HOME/.mu-r67-private/curation/reserve12-staging"
+  p=$(command -v python3)
+  env -i HOME="$PWD" TMPDIR="$PWD" "$p" -IBS -X utf8 survey12.py status
+  env -i HOME="$PWD" TMPDIR="$PWD" "$p" -IBS -X utf8 resume12.py status
+)
+```
+
+### 继续位置
+
+当前已核来源中没有尚可派发的 L4 输入。技术预筛合格 30/36，其中 L4 只有 2/8。前 64 次预筛均有闭合回执。没有正式计划、账户访问、费用预留、在途客机或未决执行。原始判题条件未改。候选审核的缺测不计为正式失败。仍需补足 6 份独立长链输入，未缩减 36 题与 60 个位置。
+
+已提出一项只适用于全新输入的备选筛法，需用户确认后才能采用。要求真实调用链跨至少三份生产文件，参考解实改其中至少两份。保持所有已有归类、判题、完整测试和费用上限，另列新增口径。未获确认时仍按原来的三份实改筛选。先运行页首两条只读命令，在独立准备目录预排新来源与顺序，核验历史和前序排除指纹，冻结新增队列的两个摘要并记入 `screening_runner.QUEUES` 后，才执行 `python3 -IBS benchmarks/r67_r71/desktop.py --local batch --limit 6`。不能直接重复前面三个队列，不能以临时题代替保留题。
