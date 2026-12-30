@@ -198,3 +198,7 @@ python3 -B benchmarks/verify_r67_r71.py docs/acceptance/r67-r71
 `python3 -IBS benchmarks/r67_r71/desktop.py --local build-control` 共耗时 361.58 秒，含无任务的干净构建、在另一台干净客机中只读装配、五次合成决策、修复复测、导出和第三台客机上的独立重建与判题。各客机均正常退出并清理。实测配置、产品和执行器见[构建回执](evidence/local-build.json)，SHA-256 为 `277ca6c54f4850de037ee1013045a57b70022c6b10e4a1a5821c2aa40f17425b`。B 的候选构建来源为 7bf7865。仅核对产物后才能用于新的独立任务，未在本次控制中测量稳态加速比。2301932 已提交的公共重放与私有回执检查不会改变客机输入。入口只读 `--local status` 报告部署目录是否存在，运行期间不能据此判断关机或清理成功。
 
 首五例后，按原队列执行 `--local batch --limit 10`。第三后备批仅在独立准备者本地预排元数据审核顺序，方法摘要 `4a8a1264fabcbf4b9f654a6dbf14d046466c79ac5bbc946d6a6dac2a1c16fee1`，顺序摘要 `5c3d418a9177056db3e35210987657d97135e8b8a5c01a486857c117a101a9ca`。尚无新增题目登记，这两项摘要不能替代队列和候选清单。
+
+### 逐题明细和计量条件
+
+[逐题明细](report.md#逐题明细)重用公开总检。在本轮工作树中，输出 60 个缺测位置，退出 1。用 `(cd benchmarks && python3 -BS -m unittest r67_r71.test_positions r67_r71.test_verify -q)` 复测 35 项，含全量合成、缺测、付费中断和无效证据。2026-12-30 北京时间 09:15 复核 [DeepSeek 官方版本及费率](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，Flash 版本及空闲、峰值单价仍与原登记条件一致。该只读检查不证明实际返回的服务身份，不能代替当次时窗的费率核对和独立计费探针。限定本轮 18:00 至次日 09:00 的连续服务窗口，未访问账户，费用 ¥0。
