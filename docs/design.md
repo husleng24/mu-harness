@@ -4,7 +4,7 @@
 
 This document defines the responsibilities and guarantees that span modules. See the [public headers](../include/) for exact C calling contracts, [extension boundaries](#9-extension-boundaries) for the specifications of individual capabilities, the [Environment First plan](environment-completion.md) for current acceptance, and the [historical plan](implementation-plan.md) for earlier milestones and limitations.
 
-[Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
+[Long-term goal](#long-term-goal) · [Principles](#2-architectural-principles) · [Concepts](#3-core-concepts) · [Dependencies](#4-architecture-and-dependencies) · [Execution](#5-execution-model) · [Commit protocol](#62-commit-protocol) · [Failures](#72-error-categories) · [Security](#8-execution-environment-and-security) · [Review](#10-architecture-decision-criteria)
 
 <a name="1-定位与设计哲学"></a>
 
@@ -17,6 +17,14 @@ The kernel advances state. The host performs the work. A user may require a plan
 The coding CLI is a reference application, not the definition of an agent. OpenAI is the first live integration, not an architectural dependency. The same kernel can serve an editor, server, or embedded application. The kernel requires a compatible C compiler, sufficient storage, and standard memory operations or verified equivalents. A complete application also needs a host that supplies its external capabilities.
 
 Use `mu-harness` for the project, `mu` for the CLI, and `mukernel` for the microkernel module. Use ASCII in identifiers and paths, `mu_` for the public C API, `MU_` for project constants, macros, environment variables, and build options, and `μ` for the logo. Preserve third-party names. The public API does not imply a stable ABI.
+
+### Long-term goal
+
+> **Give the agent the freedom to reason, the means to experiment, and the evidence to correct itself.**
+
+An agent should be able to question its initial explanation while staying faithful to the user's goal and constraints. When several explanations fit the facts, μ should let the agent choose a check that can distinguish them, run it within the granted permissions and budget, and trace the result back to the inputs it tested.
+
+For example, a failed test may point to a defect in the code or an outdated expectation in the test. Can the agent inspect the relevant contract, reproduce the behavior, and revise its diagnosis before changing either one?
 
 <a name="11-核心原则"></a>
 
