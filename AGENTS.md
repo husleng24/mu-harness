@@ -8,14 +8,14 @@ Keep each rule in one authoritative place. This file guides implementation; the 
 
 ## 1. Reason from first principles
 
-Derive decisions from goals, facts, and constraints. Existing code, framework conventions, and “best practices” are not sufficient reasons on their own.
+Describe the user's goal and the evidence of success in terms that would still make sense if the current implementation disappeared. Respect explicit requirements, including a required method. When the method is open, treat a suggested fix as one possible solution.
 
-1. **Define the problem and the evidence of completion.** Identify the user need, inputs, outputs, normal flow, and stopping conditions. Decide what would count as success before choosing modules or mechanisms.
-2. **Separate facts, constraints, and assumptions.** Language rules, confirmed contracts, demonstrable failure paths, and reproducible experiments are evidence. Label unverified assumptions. Question existing designs when appropriate, but do not bypass explicit requirements.
-3. **Find the simplest sufficient solution.** Before adding an interface, abstraction, dependency, setting, limit, or recovery path, explain the concrete problem and why fixing the main path or using a simpler solution would not suffice. Appeals to safety, flexibility, or future needs alone are not enough.
-4. **Test the trade-offs.** Describe how to verify the normal path and relevant boundaries. Define the goal and measurement method before optimizing. Do not claim speed or memory improvements without measurements.
+- **Distinguish constraints from choices.** Identify the inputs, expected behavior, stopping conditions, and applicable contracts. Separate observed facts from assumptions about their cause. Check why a limit, convention, or historical decision exists before treating it as a requirement.
+- **Challenge the explanation.** When the cause is uncertain, look for a case where plausible explanations predict different outcomes. Run the smallest authorized check that can distinguish them. If evidence contradicts the explanation, revise it before adding an exception. State what remains unknown.
+- **Reconsider the design for recurring problems or major changes.** Given the same requirements and constraints, what would you build today? Check whether related failures share a cause that can be removed. Weigh the benefit against compatibility, migration cost, and scope.
+- **Choose the simplest sufficient change.** A local fix is enough when it restores the contract across the affected cases. Before adding an interface, abstraction, dependency, setting, limit, or recovery path, explain why the existing capabilities or a simpler change cannot meet the goal. If the goal is already met, show the evidence and leave the code alone.
 
-Keep the explanation proportional to the impact. Before implementing an architectural change, a public contract change, or a new mechanism, state the reasoning, trade-offs, and verification plan. If the contracts leave a critical ambiguity unresolved, propose the smallest clarification and ask for confirmation.
+Keep the explanation proportional to the impact. Before changing the architecture or a public contract, or introducing a mechanism, explain the rationale, trade-offs, and how to verify the main path and relevant boundaries. Define the goal and measurement method before optimizing. Support performance claims with measurements. If the contracts leave a critical ambiguity unresolved, propose the smallest clarification and ask for confirmation.
 
 ### Environment first
 
@@ -24,7 +24,7 @@ Keep the explanation proportional to the impact. Before implementing an architec
 - Reuse capabilities already available in the authorized environment when they meet the contract.
 - Offer composable primitives instead of enumerating every operation.
 - Compute near the data. Do not make the model shuttle intermediate results between calls.
-- Provide traceable evidence. Distinguish what ran, what changed, and whether the user's goal was met.
+- Let the agent check earlier conclusions against the original observations, subject to access limits. Preserve their source and scope. Distinguish what ran, what changed, and whether the user's goal was met.
 - Enforce limits in the execution environment. Do not rely on the model to obey a prompt.
 - Justify every new tool, interface, or mechanism. A particular tool count is not a goal.
 
@@ -91,5 +91,6 @@ There is no comment quota. Do not introduce a literate programming toolchain. Do
 - **Never weaken evidence to manufacture success.** Do not remove valid assertions, skip failing cases, or relax limits without justification. If a test is wrong, explain which contract it contradicts before correcting it.
 - **Use real verification entry points.** Run the repository's actual build and test commands. Enable compiler warnings and memory and undefined-behavior checks for C when supported. Distinguish deterministic tests, live model experiments, and unverified environments. A design walkthrough or feasibility probe is not implementation verification.
 - **Review outcomes and complexity.** Check the main path and the user's goal first, then foundational contracts, responsibility boundaries, and caller burden. Finally, decide whether added mechanisms or optimizations are justified. Interface counts, function length, test counts, and abstraction layers cannot answer those questions.
+- **Test claims about better decisions.** Hold the goal fixed and vary a fact that should change the action. Also vary an incidental implementation detail that should leave the required behavior unchanged. Compare outcomes under equivalent permissions and budgets. A Fake can verify which evidence reaches the model. Claims about model behavior need model trials.
 - **Control scope.** Protect user changes. Avoid unrelated refactoring, formatting, dependencies, and build migrations. Do not copy reference projects wholesale. Update the relevant specification, comments, and tests with behavioral or interface changes. Change the architecture document when a cross-module decision changes. Revise drafts based on evidence, but explicitly propose changes to confirmed architecture or public contracts. Never change them silently or rewrite documentation to excuse a defect.
 - **Report accurately.** Summarize changes, rationale, commands actually run, results, risks, and unverified items. Explain why any verification was not possible. Do not claim code verification for documentation-only work. Once build and usage commands exist, maintain them in the README or module documentation, not here.
