@@ -10,6 +10,7 @@ Keep each rule in one authoritative place. This file guides implementation; the 
 
 Describe the user's goal and the evidence of success in terms that would still make sense if the current implementation disappeared. Respect explicit requirements, including a required method. When the method is open, treat a suggested fix as one possible solution.
 
+- **Keep investigations tied to the user's goal.** Before pursuing a subproblem, ask what would change for the user if it were solved completely. What evidence supports that connection? If the link is unclear, return to the broader problem and test the connection before going deeper. Judge progress against the original acceptance criteria.
 - **Distinguish constraints from choices.** Identify the inputs, expected behavior, stopping conditions, and applicable contracts. Separate observed facts from assumptions about their cause. Check why a limit, convention, or historical decision exists before treating it as a requirement.
 - **Challenge the explanation.** When the cause is uncertain, look for a case where plausible explanations predict different outcomes. Run the smallest authorized check that can distinguish them. If evidence contradicts the explanation, revise it before adding an exception. State what remains unknown.
 - **Reconsider the design for recurring problems or major changes.** Given the same requirements and constraints, what would you build today? Check whether related failures share a cause that can be removed. Weigh the benefit against compatibility, migration cost, and scope.
