@@ -61,7 +61,7 @@ typedef struct {
     mu_rules_t *rules;
     mu_skills_t *catalog;
     mu_stage_t *stage;
-    int repository;
+    mu_bash_profile_t bash;
     char output[MU_LOCAL_OUTPUT_CAP];
     mu_local_scope_t scope;
     mu_jobs_t *logs;
@@ -98,6 +98,9 @@ static int open_selection(void *configuration, void **state)
     *state = NULL;
     if (!s || !s->workspace) return 1;
     grants = s->private_registered;
+    if (grants.work_deadline_ms && !grants.sampler) return 1;
+    if (grants.sampler && (!grants.sampler->sample || !s->runtime || !grants.receipt ||
+        !grants.receipt->native || !grants.exec)) return 1;
     if (s->check_fd && (!grants.exec || grants.mcp || grants.delegate)) return 1;
     if (s->runtime && (s->stage || (!!grants.exec != !!grants.write) || grants.mcp || grants.delegate ||
         grants.project_skills || grants.skills_dir || mu_jobs_background(grants.jobs) ||
@@ -117,7 +120,8 @@ static int open_selection(void *configuration, void **state)
     local = calloc(1, sizeof(*local));
     if (!local) return 1;
     local->stage = s->stage;
-    local->repository = s->runtime != NULL;
+    local->bash = (mu_bash_profile_t){s->runtime != NULL, grants.receipt && grants.receipt->native,
+                                      grants.sampler != NULL};
     local->scope = grants;
     local->catalog = s->catalog;
     local->logs = grants.jobs;
@@ -126,13 +130,14 @@ static int open_selection(void *configuration, void **state)
     if (grants.exec && !local->logs && (s->env || !(local->logs = mu_jobs_log_open()))) goto fail;
     config = (mu_env_config_t){.workspace=s->workspace, .identity=s->expected, .write=grants.write,
         .timeout_ms=grants.exec ? s->process_timeout_ms : 0, .logs=local->logs, .stage=s->stage,
-        .runtime=s->runtime, .check_fd=s->check_fd};
+        .runtime=s->runtime, .check_fd=s->check_fd, .work_deadline_ms=grants.work_deadline_ms};
     if (s->env && !mu_env_matches(s->env, &config)) goto fail;
     if (!mu_changes_enter(grants.changes)) goto fail;
     /* Standalone callers may omit an owner. No fallible setup follows open. */
     if (!s->env && !(local->owned = mu_env_open(&config))) goto fail;
     local->env = s->env ? s->env : local->owned;
-    mu_files_bind(local->files, local->env, grants.write, s->stage ? mu_stage_output(s->stage) : NULL);
+    mu_files_bind(local->files, local->env, grants.write, s->stage ? mu_stage_output(s->stage) : NULL,
+                  grants.receipt && grants.receipt->native);
     *state = local;
     return 0;
 fail:
@@ -247,7 +252,7 @@ static int validate(void *state, const mu_action_t *action)
         size_t revision, record;
         return !evidence_args(action->arguments, &revision, &record);
     }
-    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(local->stage != NULL, local->repository, action);
+    if (operation == MU_LOCAL_PROCESS) return mu_process_validate(local->stage != NULL, local->bash, action);
     return mu_files_validate(local->files, action, operation);
 }
 static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cancel_t *cancel)
@@ -264,6 +269,29 @@ static mu_bytes_t guard(void *state, const mu_request_t *request, const mu_cance
     if (!reason && op == MU_LOCAL_WRITE) reason = mu_files_review(local->files, request, cancel);
     return reason ? (mu_bytes_t){(const unsigned char *)reason, strlen(reason)} : (mu_bytes_t){0};
 }
+/* Both encoders preflight the extra space before effects. A plain diagnostic
+ * has no execution receipt. Never rewrite a published observation or sample
+ * a read of historical evidence as if it executed the command again. */
+static int sample_workspace(local_t *local, mu_tool_output_t *out)
+{
+    const mu_local_sampler_t *source = local->scope.sampler;
+    mu_bytes_t original = out->output, sample;
+    size_t n = original.size;
+    if (!source || !n || original.data[0] != '{') return 0;
+    if (n > sizeof(local->output) - MU_SAMPLE_RESERVE || original.data[n - 1] != '}') return 1;
+    sample = source->sample(source->context, out->request_id);
+    if (!sample.data || sample.size < 2 || sample.size > MU_LOCAL_SAMPLE_CAP ||
+        sample.data[0] != '{' || sample.data[sample.size - 1] != '}') return 1;
+    if ((const void *)original.data != local->output) memcpy(local->output, original.data, n - 1);
+    memcpy(local->output + n - 1, MU_SAMPLE_FIELD, sizeof(MU_SAMPLE_FIELD) - 1);
+    n += sizeof(MU_SAMPLE_FIELD) - 1;
+    memcpy(local->output + n - 1, sample.data, sample.size);
+    n += sample.size;
+    local->output[n - 1] = '}';
+    out->output = (mu_bytes_t){(const unsigned char *)local->output, n};
+    return 0;
+}
+
 static int execute(void *state, const mu_request_t *request, const mu_cancel_t *cancel, mu_tool_output_t *output)
 {
     local_t *local = state;
@@ -313,21 +341,23 @@ static int execute(void *state, const mu_request_t *request, const mu_cancel_t *
     if (operation == MU_LOCAL_PROCESS) {
         int rc;
         mu_execution_t facts;
-        rc = mu_process_execute(local->env, request, cancel, local->output, output, &facts);
+        rc = mu_process_execute(local->env, request, cancel, local->bash, local->output, output, &facts);
         if (rc || !facts.checked) mu_changes_untracked(local->scope.changes);
         if (!rc && facts.checked && facts.code > 0 && output->status == MU_ACTION_ERROR && local->scope.receipt)
             local->scope.receipt->checked_request = request->id;
-        if (!rc && facts.confined_failure && local->scope.receipt)
+        if (!rc && output->status == MU_ACTION_ERROR && local->scope.receipt &&
+            (facts.confined_failure || (local->scope.receipt->native && facts.repository_settled)))
             local->scope.receipt->confined_request = request->id;
         mu_changes_command(local->scope.changes, request->id, &facts);
-        return rc;
+        return rc || sample_workspace(local, output);
     }
     if (operation == MU_LOCAL_READ) {
         int rc = mu_rules_read(local->rules, local->files, request, cancel, local->output, output);
         mu_files_finish_read(local->files, rc ? MU_ACTION_ERROR : output->status);
         return rc;
     }
-    return mu_files_execute(local->files, operation, request, cancel, output, &local->scope);
+    if (mu_files_execute(local->files, operation, request, cancel, output, &local->scope)) return 1;
+    return (operation == MU_LOCAL_WRITE || operation == MU_LOCAL_EDIT) && sample_workspace(local, output);
 }
 static int close_collection(void *state)
 {
@@ -341,6 +371,33 @@ static int close_collection(void *state)
     free(local);
     return 0;
 }
+
+static void repository_bash(mu_tool_spec_t *spec, int native)
+{
+    static const unsigned char description[] =
+        "Restricted Bash in /workspace, cwd must be .; use /scratch for build outputs. No external network. "
+        "Per-command approval includes any optional exact log span copied read-only to /evidence. "
+        "Launcher exit is not independent acceptance. Truncated streams have log_job.";
+    static const unsigned char autonomous[] =
+        "Bash with pipefail in /workspace, cwd must be '.'. Host handles approvals. No external network. "
+        "Keep build outputs in /scratch (also /tmp for full builds). Files persist between commands. "
+        "Use test=true to mark a self-check. Check exit and output. A failed command may change files. "
+        "Truncated streams have log_job. Optional log span is copied read-only to /evidence.";
+#define REPOSITORY_ARGS \
+    "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"enum\":[\".\"]}," \
+    "\"evidence\":{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\"},\"stream\":{\"enum\":[\"stdout\",\"stderr\"]}," \
+    "\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65536}}," \
+    "\"required\":[\"job\",\"stream\",\"offset\",\"length\"],\"additionalProperties\":false}"
+#define REQUIRED_ARGS "},\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}"
+    static const unsigned char schema[] = REPOSITORY_ARGS REQUIRED_ARGS;
+    static const unsigned char marked[] = REPOSITORY_ARGS ",\"test\":{\"type\":\"boolean\"}" REQUIRED_ARGS;
+#undef REQUIRED_ARGS
+#undef REPOSITORY_ARGS
+    spec->description = native ? (mu_bytes_t){autonomous,sizeof(autonomous)-1} :
+                                 (mu_bytes_t){description,sizeof(description)-1};
+    spec->parameters_schema = native ? (mu_bytes_t){marked,sizeof(marked)-1} : (mu_bytes_t){schema,sizeof(schema)-1};
+}
+
 mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scope_t scope)
 {
     mu_tool_adapter_t adapter = { .configuration = selection, .tools = selection->private_specs,
@@ -355,6 +412,17 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     for (i = 0; i < MU_LOCAL_COUNT; ++i) {
         if (i == MU_LOCAL_EVIDENCE || !enabled((mu_local_operation_t)i, scope)) continue;
         selection->private_specs[adapter.tool_count] = specifications[i];
+        if (selection->runtime && scope.receipt && scope.receipt->native) {
+            static const unsigned char write[] =
+                "Create or fully replace (overwrite=true). Existing parent. Relative UTF-8 files up to 262144 "
+                "bytes, JSON up to 65536. Check applied, durability and cleanup even on error.";
+            static const unsigned char log[] =
+                "Read log_job from the last two truncated commands. Last 65536 bytes per stream. "
+                "Offset is a byte position or {from,find}. A miss covers the retained sample only.";
+            mu_tool_spec_t *spec = &selection->private_specs[adapter.tool_count];
+            if (i == MU_LOCAL_WRITE) spec->description = (mu_bytes_t){write,sizeof(write)-1};
+            if (i == MU_LOCAL_LOG) spec->description = (mu_bytes_t){log,sizeof(log)-1};
+        }
         if (i == MU_LOCAL_PROCESS && selection->check_fd) {
             static const unsigned char checked[] =
                 "Bash with pipefail in an isolated check of the current workspace. Approval per script. "
@@ -362,20 +430,8 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
                 "No local fallback. Check exit and stderr. Use read_job with log_job for truncated output.";
             selection->private_specs[adapter.tool_count].description = (mu_bytes_t){checked, sizeof(checked)-1};
         }
-        if (i == MU_LOCAL_PROCESS && selection->runtime) {
-            static const unsigned char description[] =
-                "Restricted Bash in /workspace, cwd must be .; use /scratch for build outputs. No external network. "
-                "Per-command approval includes any optional exact log span copied read-only to /evidence. "
-                "Launcher exit is not independent acceptance. Truncated streams have log_job.";
-            static const unsigned char schema[] =
-                "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"minLength\":1},\"cwd\":{\"enum\":[\".\"]},"
-                "\"evidence\":{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\"},\"stream\":{\"enum\":[\"stdout\",\"stderr\"]},"
-                "\"offset\":{\"type\":\"integer\",\"minimum\":0},\"length\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65536}},"
-                "\"required\":[\"job\",\"stream\",\"offset\",\"length\"],\"additionalProperties\":false}},"
-                "\"required\":[\"command\",\"cwd\"],\"additionalProperties\":false}";
-            selection->private_specs[adapter.tool_count].description = (mu_bytes_t){description,sizeof(description)-1};
-            selection->private_specs[adapter.tool_count].parameters_schema = (mu_bytes_t){schema,sizeof(schema)-1};
-        }
+        if (i == MU_LOCAL_PROCESS && selection->runtime)
+            repository_bash(&selection->private_specs[adapter.tool_count], scope.receipt && scope.receipt->native);
         if (i == MU_LOCAL_PROCESS && selection->stage) {
             static const unsigned char isolated[] =
                 "Restricted Bash in .; single process, no network, pipes or fork. Use builtins or exec /usr/bin/awk or /bin/cat. "
@@ -390,7 +446,14 @@ mu_tool_adapter_t mu_local_select(mu_local_selection_t *selection, mu_local_scop
     /* A lookup has no public revision or record until a summary exists.
      * Put it just before the permanently hidden entries. */
     if (scope.evidence) {
-        selection->private_specs[adapter.tool_count++] = specifications[MU_LOCAL_EVIDENCE];
+        mu_tool_spec_t *spec = &selection->private_specs[adapter.tool_count++];
+        *spec = specifications[MU_LOCAL_EVIDENCE];
+        if (scope.receipt && scope.receipt->native) {
+            static const unsigned char native[] =
+                "Use source_revision and a listed record number (including prior_records) from the latest "
+                "mu_decision. Read past output only. Preserve the original status.";
+            spec->description = (mu_bytes_t){native, sizeof(native) - 1};
+        }
         adapter.summary_only_count = 1;
     }
     for (i = 0; i < MU_LOCAL_COUNT; ++i) {

@@ -18,6 +18,8 @@ TUI 默认保留内存历史，拒绝单任务参数 `--memory`、`--store`、`-
 
 `--memory checkpoint --memory-trigger-groups 8 --memory-keep-groups 2` 适用于需要连续使用多个工具的单任务。第 9 组结束后生成首份历史索引，保留最近两组原文。随后六组按原生协议追加，第 16 组结束后再次重建。回查用最近的 `mu_decision` 所列修订号与记录号。后续工具输出可能更新了文件。此模式与 Decision 共享下文容量，不调用辅助模型。较长的段会增加峰值输入，组数上限不能保证字节数或模型上下文不超限。
 
+使用 Chat 时还可按[请求容量](#按请求容量重建)决定何时重建。DeepSeek Flash 另可显式选用 [Native](#flash-原生上下文)，同时考虑本地字节和模型窗口。
+
 **如何选择**
 
 先试默认 Decision。若希望在历史快照之间保留原生工具交互，可试 Checkpoint。下文用 2/1 表示超过两组后重建、保留一组。在[三类合成输入](../benchmarks/harbor/long-tasks.md#历史窗口)中，2/1 减少累计字节，3/1 保留与默认相同的累计原文组数，单次峰值更高。8/2 在[固定历史接手](../benchmarks/harbor/long-tasks.md#固定历史后的模型接手)中完成了更多编辑与验证，也明显增加了输入，尚未在三个自主任务上提高通过数。选择时需给模型上下文和协议请求大小留余量。
@@ -36,17 +38,35 @@ mu run --provider "${PROVIDER:?}" --model "${MODEL:?}" \
 
 摘要使用显式选定的同一服务／模型、独立模型状态和摘要 instructions；这会再次发送当前任务及已获准的历史证据。它不授予写入／执行／永久保存／跨任务召回权限。模型输出必须满足来源修订、覆盖范围和引用格式；格式正确不证明摘要准确。失败停止，不暗换策略、修复 JSON、放宽容量或重试。
 
+### 按请求容量重建
+
+普通 `mu run` 使用 DeepSeek、Kimi、GLM 或 Doubao 的 Chat 适配器时，可以试用 `--memory capacity`。工作台和受限入口不支持此选项。默认保留两组，可用 `--memory-keep-groups N` 指定正整数，不能同时传入 `--memory-trigger-groups`。例如在已有的 DeepSeek 命令中加入 `--memory capacity` 即可，模型与权限选项保持不变。
+
+每次决策前，本地先编码当前完整请求，计入系统说明、可见工具定义、原生历史、最新反馈及 JSON 转义。**等于 262,144 字节时仍按原样发送。** 只有超过此值且有更多完整组可移出时，才按 [Checkpoint 的约束](memory.md#13-checkpoint-分段保留原生交互)重建一次。首份索引出现时才展示 `read_evidence`。预检增加一次本地编码，不发送请求，不调用辅助模型，不消耗额外的派发额度。
+
+该限制以请求字节计，不预测服务端 token 窗口。没有合法切点或重建后仍超限时，最终编码器报告 `stage=request_capacity http=not_sent`。预检自身无法完成编码时报告 `memory_error=resource`。两种情况都不会重发，也不会缩小指定的保留组数。可用 `memory=capacity`、`generation` 和派发计数核对实际运行。见[日常任务离线复核](acceptance/daily/diagnosis.md#容量策略的离线复核)。
+
+### Flash 原生上下文
+
+普通单任务显式指定 `--provider deepseek --model deepseek-flash --memory native`。不传两项组数参数。不支持工作台、手动受限入口、只读计划、并行委派、隔离输出、知识召回和检查监督通道。[隔离开发](isolated.md)有独立的任务入口。普通任务默认仍使用 Decision，选择 Native 也不会自动保存历史。
+
+Native 在本地编码完整请求，检查 8 MiB 字节上限和估计输入加输出预留的窗口上限。恰好能容纳时继续追加。超限时先换代保留当前全部公开交互，再按需逐组移出最早的原文，至少保留最新一组。不会发起辅助请求。若仍无法容纳则在派发前停止。详见[估算方法与适用范围](native-chat.md)。
+
+- 诊断 `native_fit` 为 `fits`、`local`、`window` 或 `unmeasured`。分别表示可容纳、本地字节超限、模型窗口估计超限或没有有效测量。`request_bytes` 对应最后一次测量，`peak_request_bytes` 只计选中的请求。估计值不能用于结算费用。
+- 同一文件范围先后读到不同版本时，索引中的 `prior_records` 列出仍可按编号[回查的历史观察](memory.md#15-native-按实测请求选择最长可用后缀)。使用这份索引的 `source_revision`。要核对当前内容，仍需重新读取。
+
 ### 单任务容量
 
-`--requests` 控制模型派发和 HTTP 尝试，`--steps` 控制模型与动作的总步数。两者均不会自动追加。单任务 Decision 和 Checkpoint 以 128 条记录和 512 KiB 载荷为一块，按 `ceil((1 + 2 × steps + 8) / 128)` 一次分配，最多 16 块。一条 USER、每步最多两条已配对记录和一个待执行批次决定了估算式。默认 8 步用一块。记录数、字节数和单次最坏输出的预留独立检查，大输出可能先用尽字节池。
+`--requests` 控制模型派发和 HTTP 尝试，`--steps` 控制模型与动作的总步数。两者均不会自动追加。单任务 Decision、Checkpoint 和 Capacity 以 128 条记录和 512 KiB 载荷为一块，按 `ceil((1 + 2 × steps + 8) / 128)` 一次分配，最多 16 块。一条 USER、每步最多两条已配对记录和一个待执行批次决定了估算式。默认 8 步用一块。记录数、字节数和单次最坏输出的预留独立检查，大输出可能先用尽字节池。
 
 | 单任务应用 | 热历史 | 冷载荷回读 | 衍生视图 |
 | --- | --- | --- | --- |
-| Decision、Checkpoint | 1 至 16 块 | 与热历史字节上限相同 | 整份视图最多 64 KiB。展开完整正文时整份最多 8 KiB。只加标识符摘录时增量最多 8 KiB |
+| Decision、Checkpoint、Capacity | 1 至 16 块 | 与热历史字节上限相同 | 整份视图最多 64 KiB。展开完整正文时整份最多 8 KiB。只加标识符摘录时增量最多 8 KiB |
+| Native | 记录槽按同一公式分配，载荷单独为 8 MiB | 8 MiB | 与 Decision 相同，历史记录号计入索引上限 |
 | Summary、Adaptive | 1 块 | 128 KiB | 8 KiB，辅助 USER 输入最多 128 KiB |
 | Keep、Window | 1 块 | 无需重建冷前缀 | 无衍生摘要 |
 
-视图大小含来源 JSON，提供方请求的外层转义另计。临时 JSON 写入池最多 8 MiB，模型和工具私有内存另计。库调用者通过 `mu_session_config_t` 设置上限。未启用 `--store` 时压缩不回收事实存储。必需证据或原始历史超限会明确停止。
+视图大小含来源 JSON，提供方请求的外层转义另计。Session 构造索引的临时 JSON 写入池最多 8 MiB，模型和工具私有内存另计。库调用者通过 `mu_session_config_t` 设置上限。未启用 `--store` 时压缩不回收事实存储。必需证据或原始历史超限会明确停止。
 
 必需索引装不下时，重复事件可以用 `key_from_record` 指向同一视图中同工具的相同键。每次的状态与输出按它自己的 `record` 区分。若仍因索引超限停止，`memory_error=resource` 后会报告 `rejected_index_bytes` 和 `summary_limit_bytes`。缺少这两个值时，单凭资源错误无法确定超限的是索引。
 
@@ -115,10 +135,11 @@ mu run --provider "$PROVIDER" --model "$MODEL" --workspace "$WORKSPACE" \
 - `STORE` 是预先创建、当前用户独占的 0700 规范绝对目录，不能位于 Git 检出树中或和工作区互相包含。一个目录对应一条任务链，只支持可信本地文件系统。首次执行创建 0600 的 `memory.sqlite3`。`--allow-read` **不**授权保存；`--store` 明确允许本次主辅任务、工作区规则、公开模型输出和实际采集的工具内容明文落盘。不要把密钥或其他不准保存的材料作为任务或工具数据。导出到新的私有文件，检查退出码，异常时丢弃部分输出。
 - 继续已有任务链必须用 `--handoff` 显式选择最新 run。它授权将原目标、上一任务目标、最后一批动作相关证据、终态、已激活的摘要或进度文本（可能包含更早的完整工具输出）及未解决尝试等选定材料发送给本次指定的模型。最多 98304 字节历史条目（含分隔开销），超限拒绝，不静默截断。交接会重新创建 Host 并读取当前规则。任务链保留已用额度，`--requests N` 明确追加 N 次并限制本次最多分派 N 次。旧批准失效，旧请求不重放。失败时先重新 `inspect`，不要假定 run 没创建或工具没执行。
 - `--save-snapshots` 单独允许保存选取文件的明文。使用 `mu report DIR --workspace /absolute/path --allow-read` 在本地复核当前文件和先前检查。未确认的进程资源需要先行核对，见[预算、恢复和本地报告](task-usage.md#预算恢复和本地报告)。
-- 如果 `mu run --store` 的测试命令非零退出，日志会把它当作待核对的潜在副作用。现在 CLI 会列出原 `run`、动作 `request`、`state` 和本轮受阻的 `blocked_request`（若有）。`no_observation` 表示没有已记录结果，`unpublished` 表示结果尚未确认提交，`published_error` 表示已发布失败。仍可使用只读工具核对。先执行 `mu memory inspect "$STORE"`，检查实际文件和命令影响。仅核实后，按原始编号执行 `mu memory review "$STORE" "$RUN" "$REQUEST" --reconciled`。该命令只解除这一条阻断，不能撤销影响。后续任务仍要重新批准修改和执行。
+- 用 `--memory native --store DIR --handoff RUN` 交接时，首次模型请求还会附上原生文件替换的版本复核。每个路径只比较最后一次已发布的替换。`current_bytes` 为 `match`、`changed`、`missing` 或 `unknown`，旧日志缺少摘要时为 `unknown`。`verification` 仍为 `unknown`。整条任务链最多复核 64 个不同路径，超限时在推理前停止。此前的写入可能已生效，需在工作区核对。
+- 普通 `mu run --store` 中，测试命令非零退出后默认需要核对。Native 可凭[本次正常退出与完整清理的回执](memory.md#91-执行顺序)结算该次失败，后续写入仍需独立审批。若效果未明，CLI 会列出原 `run`、动作 `request`、`state` 和本轮受阻的 `blocked_request`（若有）。`no_observation` 表示没有已记录结果，`unpublished` 表示结果尚未确认提交，`published_error` 表示已发布失败。仍可使用只读工具核对。先执行 `mu memory inspect "$STORE"`，检查实际文件和命令影响。仅核实后，按原始编号执行 `mu memory review "$STORE" "$RUN" "$REQUEST" --reconciled`。该命令只解除这一条阻断，不能撤销影响。后续任务仍要重新批准修改和执行。
 - `inspect` 只输出元数据。`finish:null` 表示未确认终态；`observed` 表示有关联输出；`published:0` 表示未确认提交，不是可重放请求。`artifact` 的两个编号是 run 和主历史观察下标，不是请求 ID；只返回当时采集的文本，保留工具本来的截断标记。`export` 包括未提交证据，`stream=0` 是主任务，正数是独立辅助任务。
 - `unresolved:1` 表示可能有副作用但没有已提交的成功观察。即使有失败输出，也保守冻结后续写入和命令，仍允许授权的只读核对。人工核实后才可执行 `mu memory review DIR RUN REQUEST --reconciled`；这只记录已核对，不代表旧动作成功，不授权或重试动作。`mu memory delete DIR LATEST_RUN --confirm` 逻辑删除**整条任务链**（包括工件、摘要及未解决记录），不清除导出、备份或远端数据，不等于物理擦除。
-- 只有成功换代后才回收已持久化的旧组。诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收，`checkpoint` 在两次换代之间只追加。摘要和决策视图从原始记录重建。超过冷读或编码上限会停止。数据库主文件最多 16 MiB。回滚日志、文件系统空间、SQLite 内存和外部导出另计。文件权限和锁无法隔离同 UID 的写入者。
+- 只有成功换代后才回收已持久化的旧组。诊断标记 `archived_records`，详细历史用 `export`。`keep` 不回收，`checkpoint`、`capacity` 和 `native` 在两次换代之间只追加。摘要和决策视图从原始记录重建。超过冷读或编码上限会停止。数据库主文件最多 16 MiB。回滚日志、文件系统空间、SQLite 内存和外部导出另计。文件权限和锁无法隔离同 UID 的写入者。
 
 ## 跨任务文本知识
 

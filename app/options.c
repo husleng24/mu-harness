@@ -10,25 +10,36 @@ static int bounded(const char *value, size_t minimum, size_t limit, size_t *out)
     if (!mu_decimal(value, &n) || n < minimum || n > limit) return 0;
     *out = n; return 1;
 }
-static int select_memory(mu_run_options_t *run, int keep_set)
+static const char *const memory_names[] = {
+    [MU_MEMORY_KEEP] = "keep", [MU_MEMORY_WINDOW] = "window", [MU_MEMORY_SUMMARY] = "summary",
+    [MU_MEMORY_ADAPTIVE] = "adaptive", [MU_MEMORY_DECISION] = "decision",
+    [MU_MEMORY_CHECKPOINT] = "checkpoint", [MU_MEMORY_CAPACITY] = "capacity",
+    [MU_MEMORY_NATIVE] = "native"
+};
+
+const char *mu_task_memory_name(mu_memory_mode_t mode)
 {
-    mu_memory_options_t *m = &run->memory;
-    mu_run_options_t defaults = mu_run_options_defaults();
-    if (!run->mode) run->mode = defaults.mode;
-    if (!strcmp(run->mode, "keep")) return !keep_set && !m->trigger_groups;
-    if (!strcmp(run->mode, "decision")) {
-        m->mode = MU_MEMORY_DECISION;
+    size_t i = (size_t)mode;
+    return i < sizeof(memory_names) / sizeof(*memory_names) && memory_names[i] ? memory_names[i] : "unknown";
+}
+
+static int select_memory(mu_memory_options_t *m, const char *name, int keep_set)
+{
+    mu_memory_options_t defaults = mu_run_options_defaults().memory;
+    m->mode = defaults.mode;
+    if (name) {
+        size_t i;
+        for (i = 0; i < sizeof(memory_names) / sizeof(*memory_names); ++i)
+            if (memory_names[i] && !strcmp(name, memory_names[i])) break;
+        if (i == sizeof(memory_names) / sizeof(*memory_names)) return 0;
+        m->mode = (mu_memory_mode_t)i;
+    }
+    if (m->mode == MU_MEMORY_KEEP || m->mode == MU_MEMORY_NATIVE) return !keep_set && !m->trigger_groups;
+    if (m->mode == MU_MEMORY_DECISION || m->mode == MU_MEMORY_CAPACITY) {
         /* Preserve two recent steps of a tool chain before the first rebuild.
          * An explicit zero remains invalid, even when --memory is omitted. */
-        if (!keep_set) m->keep_groups = defaults.memory.keep_groups;
-        return mu_memory_options_valid(m);
-    }
-    if (!keep_set) return 0;
-    if (!strcmp(run->mode, "window")) m->mode = MU_MEMORY_WINDOW;
-    else if (!strcmp(run->mode, "summary")) m->mode = MU_MEMORY_SUMMARY;
-    else if (!strcmp(run->mode, "adaptive")) m->mode = MU_MEMORY_ADAPTIVE;
-    else if (!strcmp(run->mode, "checkpoint")) m->mode = MU_MEMORY_CHECKPOINT;
-    else return 0;
+        if (!keep_set) m->keep_groups = defaults.keep_groups;
+    } else if (!keep_set) return 0;
     return mu_memory_options_valid(m);
 }
 /* Only a one-shot command has a Memory policy and explicit dispatch budget.
@@ -37,6 +48,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
 {
     mu_task_options_t o = *out;
     mu_task_start_t local = {0};
+    const char *memory = NULL;
     size_t timeout = 0, limit = run ? (size_t)-1 : 128u;
     int keep_set = 0;
     int i, model = 0, provider = 0, workspace = 0;
@@ -57,8 +69,8 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
             if (!bounded(argv[++i], 1, limit, &o.steps)) return 0;
         } else if (strcmp(argv[i], "--max-tokens") == 0 && i + 1 < argc && !o.max_tokens) {
             if (!bounded(argv[++i], 1, 65536, &o.max_tokens)) return 0;
-        } else if (run && strcmp(argv[i], "--memory") == 0 && i + 1 < argc && !run->mode) {
-            run->mode = argv[++i];
+        } else if (run && strcmp(argv[i], "--memory") == 0 && i + 1 < argc && !memory) {
+            memory = argv[++i];
         } else if (run && strcmp(argv[i], "--memory-trigger-groups") == 0 && i + 1 < argc && !run->memory.trigger_groups) {
             if (!bounded(argv[++i], 1, limit, &run->memory.trigger_groups)) return 0;
         } else if (run && strcmp(argv[i], "--memory-keep-groups") == 0 && i + 1 < argc && !keep_set) {
@@ -137,7 +149,7 @@ static int parse(int argc, char **argv, mu_task_options_t *out, mu_run_options_t
         (o.text != NULL && (*o.text == 0 || strlen(o.text) > MU_CONTEXT_TASK_CAP))) return 0;
     if ((o.max_tokens != 0 && strcmp(o.provider, "codex") == 0) || (timeout != 0 && !o.scope.exec)) return 0;
     if (timeout != 0) o.command_timeout_ms = (uint64_t)timeout;
-    if (run && !select_memory(run, keep_set)) return 0;
+    if (run && !select_memory(&run->memory, memory, keep_set)) return 0;
     if (start) *start = local;
     *out = o; return 1;
 }
@@ -157,7 +169,11 @@ static int parse_run(int argc, char **argv, mu_run_options_t *out, int restricte
     if (!parse(argc, argv, &run.task, &run, NULL) || !run.task.workspace || run.task.workspace[0] != '/' ||
         !run.task.allow_read || !run.task.model || (!draft && !run.task.text) || !run.task.requests ||
         (restricted && run.task.scope.exec && !run.task.command_timeout_ms)) return 0;
-    if ((restricted && run.task.check_fd) || !mu_run_scope_compatible(&run)) return 0;
+    if (run.memory.mode == MU_MEMORY_NATIVE &&
+        (restricted || strcmp(run.task.provider, "deepseek") ||
+         strcmp(run.task.model, "deepseek-flash"))) return 0;
+    if ((restricted && (run.task.check_fd || run.memory.mode == MU_MEMORY_CAPACITY)) ||
+        !mu_run_scope_compatible(&run)) return 0;
     if (run.task.plan) mu_task_restrict_plan(&run.task);
     if (restricted && !run.task.max_tokens) run.task.max_tokens = 4096;
     if (run.check_feedback && (!run.actual || !run.task.scope.write)) return 0;

@@ -80,7 +80,7 @@ class Lease:
         helper('/usr/bin/mount', '-t', 'tmpfs', '-o', options, 'tmpfs', SLOT)
         for control in [GROUP/'cgroup.procs', CANDIDATE/'cgroup.procs', CANDIDATE/'cgroup.kill']:
             os.chown(control, WORKER, WORKER)
-        for directory in [ROOT/'source', ROOT/'delivery', *(SLOT/n for n in ('workspace','scratch','frozen','check'))]:
+        for directory in [ROOT/'source', ROOT/'delivery', ROOT/'journal', *(SLOT/n for n in ('workspace','scratch','frozen','check'))]:
             directory.mkdir(mode=0o700)
             os.chown(directory, WORKER, WORKER)
         os.chown(SLOT, WORKER, WORKER)

@@ -104,6 +104,38 @@ class Replay(unittest.TestCase):
         self.assertEqual(out['stop'], 'not_proposed')
         self.assertEqual(out['first']['edit_executed']['state'], 'not_applicable')
 
+    def test_executed_edit_without_replacement(self):
+        for operation in ('conflict', 'missing'):
+            with self.subTest(operation=operation):
+                self.check_no_replacement(operation)
+
+    def check_no_replacement(self, operation):
+        t = sample(success=False)
+        t['turns'].clear()
+        t['review'] = dict(facts=[], complete=True)
+        b = t['initial_sha256']
+        add(t, 'edit', b, b, status='error', operation=operation)
+        finish(t)
+        out = analyze(t)
+        self.assertEqual((out['edit_executions'], out['stop']), (1, 'no_change'))
+        self.assertIsNone(out['first_change'])
+        self.assertEqual(out['final_sha256'], b)
+        call = t['turns'][0]['calls'][0]
+        original = call.copy()
+        for key, value in (('category', 'command'), ('category', 'other'), ('status', 'ok'),
+                           ('approved', False), ('after_sha256', 'c'*64), ('rejection', 'invalid')):
+            call[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                analyze(t)
+            call.update(original)
+        call.update(after_sha256=None, result_ns=None)
+        self.assertFalse(analyze(t)['complete_capture'])
+        call.update(original)
+        t['turns'].pop()
+        t['completed'] = False
+        call.update(observation=None, status=None, output_sha256=None, shown_request=None)
+        self.assertRaises(ValueError, analyze, t)
+
     def test_same_command_new_input(self):
         t = sample()
         b, c = t['initial_sha256'], 'c'*64

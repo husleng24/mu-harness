@@ -28,9 +28,10 @@ struct mu_repository {
     root_t work, frozen;
     mu_runtime_t *candidate, *verifier;
     mu_env_t *active;
-    int admitted, sealed, reviewed;
+    int admitted, sealed, reviewed, verifier_copy, verified;
     size_t version_bytes, count, operation_count;
     const char **paths, **visible;
+    char (*created)[NAME];
     mu_repository_path_t *operations;
     version_t base, checked;
     char patch[MU_LOCAL_FILE_CAP + 1];
@@ -109,12 +110,58 @@ static size_t path_count(const mu_repository_config_t *c)
     return count;
 }
 
+typedef struct {
+    mu_repository_t *owner;
+    const version_t *expected;
+    size_t seen;
+} inventory_t;
+
+/* Discover the union of input and candidate names before sampling bytes.
+ * A later visit only admits the exact set recorded in the snapshot. Empty
+ * directories (including parents of removed files) have no Git identity. */
+static int candidate_entry(void *context, const char *path, mode_t mode)
+{
+    inventory_t *visit = context;
+    mu_repository_t *r = visit->owner;
+    size_t i;
+    if (!valid_name(path)) return 0;
+    if (S_ISDIR(mode)) return 1;
+    if ((mode & 07777) != 0600 && (mode & 07777) != 0644) return 0;
+    ++visit->seen;
+    for (i = 0; i < r->count; ++i)
+        if (!strcmp(path, r->paths[i])) return !visit->expected || visit->expected->data[i];
+    if (visit->expected || r->count == BUILD_FILES) return 0;
+    for (i = 0; i < r->count; ++i)
+        if (mu_workspace_conflict(path, r->paths[i])) return 0;
+    r->paths[r->count] = strcpy(r->created[r->count - r->config->count], path);
+    ++r->count;
+    return 1;
+}
+
+static int by_path(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int discover(mu_repository_t *r)
+{
+    inventory_t visit = {r, NULL, 0};
+    size_t inputs = r->config->count;
+    if (!mu_workspace_visit(r->work.path, &r->work.id, candidate_entry, &visit)) return 0;
+    if (r->count > inputs) qsort(r->paths + inputs, r->count - inputs, sizeof(*r->paths), by_path);
+    return 1;
+}
+
 static int contents(const root_t *root, mu_repository_t *r, const version_t *v)
 {
     size_t i, count = 0;
     if (!v) return mu_workspace_exact(root->path, &root->id, NULL, 0);
     for (i = 0; i < r->count; ++i)
         if (v->data[i]) r->visible[count++] = r->paths[i];
+    if (r->config->autonomous && root == &r->work) {
+        inventory_t visit = {r, v, 0};
+        return mu_workspace_visit(root->path, &root->id, candidate_entry, &visit) && visit.seen == count;
+    }
     return mu_workspace_exact(root->path, &root->id, r->visible, count);
 }
 
@@ -215,10 +262,12 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
 {
     mu_repository_t *r;
     root_t scratch, check;
+    mu_runtime_t *(*open_runtime)(const char *, const char *, const char *, int, const char **);
     size_t i, count, limit, stride;
     const char *error;
     *owner = NULL;
     if (!c || !cancel || !c->slot || !c->source || !c->destination || !c->files || !c->count ||
+        (c->autonomous && (c->autonomous != 1 || !c->full_build || c->transition_count)) ||
         (c->full_build != 0 && c->full_build != 1) || c->count > (c->full_build ? BUILD_FILES : FILES) ||
         nested(c->source, c->destination) || nested(c->destination, c->source) || nested(c->source, c->slot) ||
         nested(c->destination, c->slot) || !valid_name(c->patch) || strchr(c->patch, '/') ||
@@ -226,6 +275,7 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
         return "Invalid repository selection";
     count = path_count(c);
     if (!count) return "Invalid repository input or path change";
+    if (c->autonomous) count = BUILD_FILES;
     /* Each version needs a terminator per file, even when the last file is
      * empty and the preceding files consumed the entire byte allowance. */
     limit = c->version_bytes ? c->version_bytes : (c->full_build ? BUILD_BYTES : DEFAULT_BYTES);
@@ -241,6 +291,10 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
     r->paths = calloc(4 * count, sizeof(*r->paths));
     r->operations = calloc(count, sizeof(*r->operations));
     r->base.size = calloc(2 * count, sizeof(*r->base.size));
+    if (c->autonomous && count > c->count) {
+        r->created = calloc(count - c->count, sizeof(*r->created));
+        if (!r->created) return "Cannot reserve repository paths";
+    }
     if (!r->paths || !r->operations || !r->base.size) return "Cannot reserve repository manifest";
     r->checked.size = r->base.size + count;
     r->visible = r->paths + count;
@@ -257,11 +311,11 @@ const char *mu_repository_open(const mu_repository_config_t *c, const mu_cancel_
         r->work.id.device != r->frozen.id.device || same(r->work.id, r->frozen.id) || same(scratch.id, check.id) ||
         same(r->work.id, check.id) || same(r->frozen.id, scratch.id))
         return "Require a separate repository slot";
-    r->candidate = c->full_build ? mu_runtime_open_build(r->work.path, scratch.path, c->group, 0, &error)
-                                 : mu_runtime_open(r->work.path, scratch.path, c->group, 0, &error);
+    open_runtime = c->autonomous ? mu_runtime_open_development :
+                   c->full_build ? mu_runtime_open_build : mu_runtime_open;
+    r->candidate = open_runtime(r->work.path, scratch.path, c->group, 0, &error);
     if (!r->candidate) return error;
-    r->verifier = c->full_build ? mu_runtime_open_build(r->frozen.path, check.path, c->group, 1, &error)
-                                : mu_runtime_open(r->frozen.path, check.path, c->group, 1, &error);
+    r->verifier = open_runtime(r->frozen.path, check.path, c->group, 1, &error);
     if (!r->verifier) return error;
     if (!contents(&r->work, NULL, NULL) || !contents(&r->frozen, NULL, NULL) || !contents(&scratch, NULL, NULL) ||
         !contents(&check, NULL, NULL))
@@ -324,7 +378,7 @@ static int emit(mu_repository_t *r, size_t *used, const mu_repository_path_t *op
     const char *from = op->before, *to = op->after;
     size_t j, left = 0, right = 0, old = strlen(a), current = strlen(b);
     int n;
-    if (r->config->transition_count) {
+    if (r->config->transition_count || r->config->autonomous) {
         n = snprintf(r->patch + *used, sizeof(r->patch) - *used, "diff --git a/%s b/%s\n",
                      from ? from : to, to ? to : from);
         if (n <= 0 || (size_t)n >= sizeof(r->patch) - *used) return 0;
@@ -370,7 +424,9 @@ static int difference(mu_repository_t *r, size_t *count)
             if (!b || r->base.size[i] != r->checked.size[i] || memcmp(a, b, r->base.size[i])) return 0;
             continue;
         }
-        if (!b) {
+        if (!b && c->autonomous) {
+            op.after = NULL;
+        } else if (!b) {
             for (j = 0; j < c->transition_count; ++j) {
                 op = c->transitions[j];
                 if (op.before && !strcmp(op.before, file->path)) break;
@@ -384,6 +440,13 @@ static int difference(mu_repository_t *r, size_t *count)
         if (b && !file->editable && strcmp(a, b)) return 0;
         if (!emit(r, &used, &op, a, b ? b : "")) return 0;
         r->operations[(*count)++] = op;
+    }
+    if (c->autonomous) {
+        for (i = c->count; i < r->count; ++i) {
+            mu_repository_path_t op = {NULL, r->paths[i]};
+            if (!r->checked.data[i] || !emit(r, &used, &op, "", r->checked.data[i])) return 0;
+            r->operations[(*count)++] = op;
+        }
     }
     for (i = 0; i < c->transition_count; ++i) {
         const mu_repository_path_t *op = &c->transitions[i];
@@ -409,44 +472,72 @@ size_t mu_repository_operations(const mu_repository_t *r, const mu_repository_pa
     return r ? r->operation_count : 0;
 }
 
+int mu_repository_verified(const mu_repository_t *r)
+{
+    return r && r->verified;
+}
+
 static int unchanged(mu_repository_t *r, const mu_cancel_t *cancel)
 {
     const mu_repository_config_t *c = r->config;
     char *scratch = malloc(read_capacity(r->version_bytes, c->full_build));
-    int ok = scratch && contents(&r->work, r, &r->checked) && contents(&r->frozen, r, &r->checked) &&
+    int ok = scratch && contents(&r->work, r, &r->checked) &&
+             contents(&r->frozen, r, r->verifier_copy ? &r->checked : NULL) &&
              sample(r, c->source, &c->source_id, &r->base, scratch, cancel) &&
              sample(r, r->work.path, &r->work.id, &r->checked, scratch, cancel) &&
-             sample(r, r->frozen.path, &r->frozen.id, &r->checked, scratch, cancel);
+             (!r->verifier_copy || sample(r, r->frozen.path, &r->frozen.id, &r->checked, scratch, cancel));
     free(scratch);
     return ok;
+}
+
+static const char inventory_error[] = "Unsupported candidate path, file type, mode or count";
+static const char difference_error[] = "Empty, unsupported or unauthorized repository difference";
+
+int mu_repository_candidate_rejected(const char *diagnostic)
+{
+    return diagnostic == inventory_error || diagnostic == difference_error;
 }
 
 const char *mu_repository_review(mu_repository_t *r, const char *const *argv, const char *expected,
                                  const mu_cancel_t *cancel, mu_execution_t *facts, const char **patch)
 {
-    int failed;
+    int verify, passed = 0;
     size_t operations = 0;
     *patch = NULL;
     *facts = (mu_execution_t){.code = -1, .error = "not_executed"};
-    if (!r || !r->admitted || r->sealed || !cancel || !expected || strlen(expected) > MU_PROCESS_CAPTURE_CAP)
+    if (!r || !r->admitted || r->sealed || !cancel) return "No repository review available";
+    verify = !r->config->autonomous || (argv && argv[0]);
+    if (verify && (!expected || strlen(expected) > MU_PROCESS_CAPTURE_CAP))
         return "No repository review available";
     r->sealed = 1;
+    if (r->config->autonomous && !discover(r)) return inventory_error;
     if (!sample(r, r->work.path, &r->work.id, &r->checked, NULL, cancel) ||
         !contents(&r->work, r, &r->checked) || !difference(r, &operations))
-        return "Empty, unsupported or unauthorized repository difference";
-    if (!populate(r, &r->frozen, &r->checked, cancel) || !unchanged(r, cancel))
-        return "Cannot freeze repository version";
-    r->active = mu_env_open(&(mu_env_config_t){
-        .workspace = r->frozen.path, .identity = &r->frozen.id, .runtime = r->verifier,
-        .timeout_ms = r->config->full_build ? 180000 : 30000});
-    if (!r->active) return "Cannot bind verifier";
-    failed = mu_env_run(r->active, ".", argv, cancel, facts);
-    if (release(r) || failed) return "Verifier cleanup incomplete";
-    if (facts->error || !facts->started || facts->code || facts->incomplete || facts->streams[0].omitted ||
-        facts->streams[1].size || facts->streams[1].omitted || facts->streams[0].size != strlen(expected) ||
-        memcmp(facts->streams[0].bytes, expected, strlen(expected)))
-        return "Independent repository check failed";
+        return difference_error;
+    /* Check the candidate before unlinking anything that could mask a
+     * hard link. The sealed task can now give its scratch quota back. */
+    if (verify) {
+        int failed;
+        if (mu_runtime_discard_scratch(r->candidate, cancel))
+            return "Cannot release development scratch before verification";
+        if (!populate(r, &r->frozen, &r->checked, cancel)) return "Cannot prepare repository verifier copy";
+        r->verifier_copy = 1;
+        if (!unchanged(r, cancel)) return "Repository changed before verification";
+        r->active = mu_env_open(&(mu_env_config_t){
+            .workspace = r->frozen.path, .identity = &r->frozen.id, .runtime = r->verifier,
+            .timeout_ms = r->config->full_build ? 180000 : 30000});
+        if (!r->active) return "Cannot bind verifier";
+        failed = mu_env_run(r->active, ".", argv, cancel, facts);
+        if (release(r) || failed) return "Verifier cleanup incomplete";
+        if (facts->cancelled) return "Repository verification cancelled";
+        passed = !facts->error && facts->started && !facts->code && !facts->incomplete &&
+                 !facts->streams[0].omitted && !facts->streams[1].size && !facts->streams[1].omitted &&
+                 facts->streams[0].size == strlen(expected) &&
+                 !memcmp(facts->streams[0].bytes, expected, strlen(expected));
+        if (!passed && !r->config->autonomous) return "Independent repository check failed";
+    }
     if (!unchanged(r, cancel) || !absent(r->config, cancel)) return "Repository or destination changed";
+    r->verified = passed;
     r->reviewed = operations != 0;
     r->operation_count = operations;
     *patch = operations ? r->patch : NULL;
@@ -471,7 +562,7 @@ const char *mu_repository_publish(mu_repository_t *r, const mu_cancel_t *cancel,
 {
     const mu_repository_config_t *c;
     *effect = (mu_replacement_t){.error = "not_published"};
-    if (!r || !r->reviewed) return "No pending verified patch";
+    if (!r || !r->reviewed) return "No pending reviewed patch";
     r->reviewed = 0;
     c = r->config;
     if (!cancel || !unchanged(r, cancel) || !absent(c, cancel)) return "Repository or destination changed";
@@ -494,6 +585,7 @@ int mu_repository_close(mu_repository_t *r)
     r->verifier = NULL;
     if (mu_runtime_close(r->candidate)) return 1;
     free(r->base.size);
+    free(r->created);
     free(r->operations);
     free(r->paths);
     free(r);

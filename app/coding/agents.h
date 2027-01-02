@@ -21,6 +21,9 @@ typedef const char *(*mu_agent_factory_t)(const mu_task_options_t *options, mu_a
 /** Production factory when model providers are built. The child receives
  * its own provider configuration, request limit and transport diagnostics. */
 const char *mu_agent_provider_open(const mu_task_options_t *options, mu_agent_model_t *model);
+/** Resolve the optional local request measurement for an already selected
+ * main adapter. Returns NULL when unsupported. No credentials or I/O. */
+mu_model_measure_fn mu_agent_provider_measurement(const mu_model_adapter_t *model);
 /** Synchronous frontend approval for one batch or one child action.
  * Arguments, including the escaped scope note, are borrowed for this call.
  * The frontend must display both the note and the complete action. */

@@ -18,7 +18,8 @@ static size_t preview_size(const char *s, size_t size)
 /* All fallible result allocation/encoding precedes mutation. After rename only
  * bounded scalar facts and this pre-encoded change object are concatenated. */
 char *mu_change_json(const char *path, const char *before, size_t before_size,
-                         const char *after, size_t after_size)
+                     const char *after, size_t after_size,
+                     const char *before_digest, const char *after_digest, size_t reserved)
 {
     void *memory = malloc(WRITE_POOL);
     yyjson_alc allocator;
@@ -47,6 +48,9 @@ char *mu_change_json(const char *path, const char *before, size_t before_size,
     if (!yyjson_mut_obj_add_str(doc, root, "path", path) ||
         !yyjson_mut_obj_add_uint(doc, root, "before_bytes", before_size) ||
         !yyjson_mut_obj_add_uint(doc, root, "after_bytes", after_size) ||
+        (after_digest && (!(before_digest ? yyjson_mut_obj_add_str(doc, root, "before_sha256", before_digest)
+                                           : yyjson_mut_obj_add_null(doc, root, "before_sha256")) ||
+                          !yyjson_mut_obj_add_str(doc, root, "after_sha256", after_digest))) ||
         (start && !yyjson_mut_obj_add_uint(doc, root, "preview_offset", start)) ||
         !yyjson_mut_obj_add_strn(doc, root, "before_preview", before + start, a) ||
         !yyjson_mut_obj_add_strn(doc, root, "after_preview", after + start, b) ||
@@ -54,7 +58,8 @@ char *mu_change_json(const char *path, const char *before, size_t before_size,
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
     /* Reserve the envelope before any replacement. Fixed error names,
      * booleans and the optional verdict with a 64-bit request fit together. */
-    if (encoded == NULL || n > MU_LOCAL_OUTPUT_CAP - 256u) goto done;
+    if (encoded == NULL || reserved > MU_LOCAL_OUTPUT_CAP - 256u ||
+        n > MU_LOCAL_OUTPUT_CAP - 256u - reserved) goto done;
     copy = malloc(n + 1);
     if (copy != NULL) memcpy(copy, encoded, n + 1);
 done:

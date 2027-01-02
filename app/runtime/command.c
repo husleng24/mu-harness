@@ -23,12 +23,101 @@ static int show(const char *s)
     return now < UINT64_MAX - 5000 && mu_posix_notice(stderr, s, now + 5000, NULL) == MU_POSIX_OK;
 }
 
+#ifdef MU_WITH_ISOLATED
+#include "decimal.h"
+#include "models/deepseek/deepseek_http.h"
+#include <curl/curl.h>
+
+static int interrupted(void *context)
+{
+    const mu_approval_t *policy = context;
+    return *policy->cancel != 0;
+}
+
+static const char *transport_error(mu_http_result_t result, long status)
+{
+    switch (result) {
+    case MU_HTTP_OK: return status == 200 ? "empty" : "http";
+    case MU_HTTP_TIMEOUT: return "timeout";
+    case MU_HTTP_CAPACITY: return "capacity";
+    case MU_HTTP_BUDGET: return "budget";
+    case MU_HTTP_INCOMPLETE: return "incomplete";
+    case MU_HTTP_UNSENT: return "unsent";
+    case MU_HTTP_CANCELLED: return "cancelled";
+    case MU_HTTP_ERROR: return "transport";
+    }
+    return "unknown";
+}
+
+/* Only the parent holds credentials. Zero length terminates inference but
+ * leaves the channel open for the controller to tear down the guest and
+ * report the interruption. Never forward a provider error body. */
+static int infer(int fd, mu_deepseek_http_t *http, char *frame, const mu_approval_t *policy,
+                 int *failed)
+{
+    char *reply, *body = strchr(frame, ' ');
+    size_t size = 0, sent = 0, deadline;
+    uint64_t now;
+    long status = 0;
+    int n, ok = 0;
+    mu_http_result_t result;
+    mu_cancel_t cancel = {interrupted, (void *)policy};
+    if (!body) return 0;
+    *body++ = 0;
+    if (!mu_decimal(frame, &deadline) || *body != '{' || strlen(body) > MU_CHAT_NATIVE_REQUEST_CAP) return 0;
+    reply = malloc(MU_CHAT_WIRE_CAP + 32);
+    if (!reply) return 0;
+    /* Reading a large frame can consume the remaining work time. Recheck
+     * the controller's absolute monotonic deadline at the HTTP boundary. */
+    now = mu_posix_now_ms();
+    if (now >= deadline) {
+        http->http.status = 0;
+        result = MU_HTTP_UNSENT;
+    } else {
+        http->http.timeout_ms = deadline - now < 120000 ? (long)(deadline - now) : 120000L;
+        result = mu_deepseek_post(http, body, &cancel, reply + 32, MU_CHAT_WIRE_CAP, &size, &status);
+    }
+    if (result != MU_HTTP_OK || status != 200 || !size) {
+        char event[144];
+        *failed = 1;
+        size = 0;
+        n = snprintf(event, sizeof(event),
+            "transport_failure {\"code\":\"%s\",\"status\":%ld,\"attempts\":%zu}\n",
+            transport_error(result, http->http.status), http->http.status, http->http.calls);
+        if (n <= 0 || (size_t)n >= sizeof(event) || !show(event)) goto done;
+    }
+    n = now >= deadline ? snprintf(reply, 32, "expired\n") : snprintf(reply, 32, "%zu\n", size);
+    if (n <= 0 || n >= 32) goto done;
+    memmove(reply + 32 - n, reply, (size_t)n);
+    while (sent < size + (size_t)n && !*policy->cancel) {
+        ssize_t count = write(fd, reply + 32 - n + sent, size + (size_t)n - sent);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) goto done;
+        sent += (size_t)count;
+    }
+    ok = sent == size + (size_t)n;
+done:
+    free(reply);
+    return ok;
+}
+#endif
+
 /* The controller quotes untrusted data as ASCII JSON. Never interpret bytes
  * from the deployment as terminal controls, even on a broken channel. */
-static int display(int fd, const mu_approval_t *policy)
+static int display(int fd, const mu_approval_t *policy, size_t requests)
 {
-    enum { FRAME = 2 * 1024 * 1024 };
-    char *line = malloc(FRAME + 1), buffer[8192];
+    size_t capacity = 2 * 1024 * 1024;
+#ifdef MU_WITH_ISOLATED
+    mu_deepseek_http_t http = {.http={.limit=requests}};
+    int transport_failed = 0;
+    if (requests) {
+        capacity = MU_CHAT_NATIVE_REQUEST_CAP + 32;
+        http.api_key = getenv("MU_DEEPSEEK_API_KEY");
+    }
+#else
+    (void)requests;
+#endif
+    char *line = malloc(capacity + 1), buffer[8192];
     size_t used = 0;
     int complete = 0;
     struct pollfd p = {fd, POLLIN, 0};
@@ -40,15 +129,25 @@ static int display(int fd, const mu_approval_t *policy)
         if (ready < 0 || (n = read(fd, buffer, sizeof(buffer))) < 0) break;
         if (!n) { free(line); return complete && !used; }
         for (i = 0; i < n; ++i) {
-            char c = buffer[i];
-            if (complete || used >= FRAME) goto failed;
+            unsigned char c = (unsigned char)buffer[i];
+            if (complete || used >= capacity) goto failed;
             if (c != '\n') {
-                if (c < ' ' || c > '~') goto failed;
-                line[used++] = c;
+                if (c < ' ' || (c > '~' && (!used || *line != '@'))) goto failed;
+                line[used++] = (char)c;
                 continue;
             }
             if (used < 2) goto failed;
             line[used] = 0;
+#ifdef MU_WITH_ISOLATED
+            /* A failed transfer closes inference. A settled candidate can
+             * still reach independent review and explicit export. */
+            if (transport_failed && *line == '@') goto failed;
+            if (*line == '@' && requests) {
+                if (!infer(fd, &http, line + 1, policy, &transport_failed)) goto failed;
+                used = 0;
+                continue;
+            }
+#endif
             if (*line == '?') {
                 mu_host_authorization_t grant = mu_cli_confirm_repository(policy, line + 1);
                 if (grant == MU_HOST_AUTH_ERROR || *policy->cancel) goto failed;
@@ -87,7 +186,7 @@ static int external_controller(const char *script, const char *workspace)
     return ok;
 }
 
-static int deploy(char **args, const mu_approval_t *policy)
+static int deploy(char **args, const mu_approval_t *policy, size_t requests)
 {
     int pair[2], status = 0, acknowledged;
     pid_t pid, waited;
@@ -103,10 +202,12 @@ static int deploy(char **args, const mu_approval_t *policy)
     }
     close(pair[1]);
     if (pid < 0) { close(pair[0]); return 1; }
-    acknowledged = display(pair[0], policy);
+    acknowledged = display(pair[0], policy, requests);
     close(pair[0]);
     if (!acknowledged) (void)kill(pid, SIGTERM);
     do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (!strcmp(args[3], "isolated") && acknowledged && waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 1)
+        return *policy->cancel ? 130 : 1;
     if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status) || !acknowledged) {
         (void)show("Restricted run stopped. Check cleanup and any export receipt before further work.\n");
         return *policy->cancel ? 130 : 1;
@@ -128,7 +229,7 @@ int mu_repository_command(int argc, char **argv, int tui, const volatile sig_ato
         strcmp(argv[2], "--manifest") || argv[3][0] != '/' ||
         !mu_task_options_restricted(argc - 4 - full, argv + 4 + full, &run, tui) ||
         strcmp(t->provider, "stdio") || run.directory || run.recall || run.track || run.actual ||
-        run.activity || run.diff || strcmp(run.mode, "decision") || t->plan || t->snapshots) goto invalid;
+        run.activity || run.diff || run.memory.mode != MU_MEMORY_DECISION || t->plan || t->snapshots) goto invalid;
     if (!t->scope.exec) t->command_timeout_ms = 30000;
     if (!mu_task_repository_compatible(t, full)) goto invalid;
     if (!show("runtime=restricted backend=linux lease=one-shot\n")) return 1;
@@ -159,10 +260,92 @@ int mu_repository_command(int argc, char **argv, int tui, const volatile sig_ato
             full ? "build" : "small", (char *)t->model, requests, steps, timeout,
             t->scope.write ? "rw" : "ro", t->scope.search ? "search" : "literal",
             tokens, (char *)(t->effort ? t->effort : ""), keep, (char *)t->text, NULL};
-        result = *cancel ? 130 : deploy(args, &policy);
+        result = *cancel ? 130 : deploy(args, &policy, 0);
     }
     return result;
 invalid:
     (void)show("Invalid restricted selection. Require read only or write + exec with explicit deadline. See --help.\n");
     return 2;
 }
+
+#ifdef MU_WITH_ISOLATED
+int mu_isolated_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
+{
+    mu_approval_t policy = {.input=stdin, .output=stderr, .cancel=cancel, .timeout_ms=300000};
+    const char *base = getenv("MU_ISOLATED_DEPLOYMENT"), *root = ".";
+    const char *verify = NULL, *expected = NULL, *followup = NULL;
+    char script[4096], *absolute;
+    size_t requests = INT64_MAX, next = 4;
+    int i = 0, start, offline = 0, preview_index = -1, result, n;
+    char **args;
+    if (argc > 1 && !strcmp(argv[0], "--deployment")) {
+        base = argv[1];
+        i = 2;
+    }
+    start = i;
+    for (; i < argc && strcmp(argv[i], "--"); ++i) {
+        const char *flag = argv[i];
+        if (!strcmp(flag, "--offline") && !offline) { offline = 1; continue; }
+        if (!strcmp(flag, "--preview-inputs") && preview_index < 0) { preview_index = i; continue; }
+        if (++i == argc) return 2;
+        if (!strcmp(flag, "--workspace")) root = argv[i];
+        else if (!strcmp(flag, "--on-model-failure") && !followup) {
+            followup = argv[i];
+            if (!*followup || strlen(followup) > MU_CONTEXT_TASK_CAP) {
+                (void)show("Supply a nonempty --on-model-failure instruction within the task limit.\n");
+                return 2;
+            }
+        }
+        else if (!strcmp(flag, "--verify") && !verify) verify = argv[i];
+        else if (!strcmp(flag, "--expected") && !expected) expected = argv[i];
+        else if (!strcmp(flag, "--requests")) {
+            if (!mu_decimal(argv[i], &requests) || !requests || requests > INT64_MAX) return 2;
+        } else if (strcmp(flag, "--path") && strcmp(flag, "--add") && strcmp(flag, "--steps") &&
+                   strcmp(flag, "--budget-cny") && strcmp(flag, "--work-seconds") &&
+                   strcmp(flag, "--command-timeout-ms") && strcmp(flag, "--max-tokens") &&
+                   strcmp(flag, "--output") &&
+                   strcmp(flag, "--model") && strcmp(flag, "--provider") && strcmp(flag, "--reasoning-effort"))
+            return 2;
+    }
+    if (argc - i != 2 || !*argv[i+1] || strlen(argv[i+1]) > MU_CONTEXT_TASK_CAP) return 2;
+    if ((verify && !*verify) || (expected && !verify)) {
+        (void)show("Supply a nonempty --verify command when using --verify or --expected.\n");
+        return 2;
+    }
+    if (expected && strlen(expected) > MU_PROCESS_CAPTURE_CAP) {
+        char message[96];
+        (void)snprintf(message, sizeof(message), "--expected exceeds the %u-byte stdout limit.\n", MU_PROCESS_CAPTURE_CAP);
+        (void)show(message);
+        return 2;
+    }
+    absolute = realpath(root, NULL);
+    n = snprintf(script, sizeof(script), "%s/client.py", base ? base : "");
+    if (!absolute || !base || *base != '/' || n < 0 || (size_t)n >= sizeof(script) ||
+        access(script, R_OK) || !external_controller(script, absolute)) {
+        free(absolute);
+        (void)show("Isolated deployment unavailable. Select --deployment or MU_ISOLATED_DEPLOYMENT.\n");
+        return 1;
+    }
+    free(absolute);
+    /* A zero grant disables the parent's inference channel even if the
+     * controller asks for a model call. Apply it after parsing --requests. */
+    if (offline || preview_index >= 0) requests = 0;
+    if (requests && !mu_http_header_value(getenv("MU_DEEPSEEK_API_KEY"), MU_HTTP_KEY_CAP)) {
+        (void)show("MU_DEEPSEEK_API_KEY missing or invalid. No inference sent.\n");
+        return 1;
+    }
+    args = calloc((size_t)(argc - start) + 5, sizeof(*args));
+    if (!args) return 1;
+    args[0] = "/usr/bin/python3"; args[1] = "-IB"; args[2] = script;
+    /* Older controllers may silently consume an unknown option and start
+     * a task. Give preview a separate entry they cannot run as a task. */
+    args[3] = preview_index >= 0 ? "preview-inputs" : "isolated";
+    for (i = start; i < argc; ++i)
+        if (i != preview_index) args[next++] = argv[i];
+    if (requests && curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) { free(args); return 1; }
+    result = *cancel ? 130 : deploy(args, &policy, requests);
+    if (requests) curl_global_cleanup();
+    free(args);
+    return result;
+}
+#endif

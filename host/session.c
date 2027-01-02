@@ -1,5 +1,6 @@
 #include "mu_session.h"
 #include "decision.h"
+#include "boundary.h"
 #include "shared/json.h"
 #include "shared/projection.h"
 #include <stdlib.h>
@@ -166,7 +167,7 @@ done:
 
 static int has_evidence(mu_memory_mode_t mode)
 {
-    return mode == MU_MEMORY_DECISION || mode == MU_MEMORY_CHECKPOINT;
+    return mode == MU_MEMORY_DECISION || mode == MU_MEMORY_CHECKPOINT || mode == MU_MEMORY_NATIVE;
 }
 
 /* Validate custom plans before replacing the previous view. KEEP can
@@ -177,6 +178,10 @@ static int valid_plan(const mu_session_config_t *c, const mu_model_adapter_t *su
 {
     size_t groups;
     if (mu_memory_check(&source->context, plan->first_record, &groups) != MU_OK) return 0;
+    if (plan->mode == MU_MEMORY_NATIVE)
+        return c->measure && plan->first_record == source->first_record && (!previous || previous->historical) &&
+            c->decision && c->decision->describe && !c->decision->private_snapshot &&
+            c->summary_bytes && c->summary_input_bytes && c->json_workspace_bytes;
     if (plan->mode == MU_MEMORY_KEEP)
         return plan->first_record == source->first_record && (!previous || previous->historical);
     if (plan->mode == MU_MEMORY_WINDOW) return 1;
@@ -262,6 +267,43 @@ done:
     return 1;
 }
 
+/* A failed measurement cannot justify dropping records. Reuse the first
+ * measurement for both planning and selection, without staging a request. */
+static int measure(const mu_session_config_t *c, void *state, const mu_host_context_t *candidate,
+                   mu_session_result_t *out)
+{
+    if (mu_host_measure(state, mu_host_state_size(), candidate, c->measure, &out->measurement) != MU_OK) {
+        out->error = MU_SESSION_POLICY;
+        return 0;
+    }
+    if (cancelled(c)) return 0;
+    if (out->measurement.fit == MU_MODEL_FITS || out->measurement.fit == MU_MODEL_EXCEEDS ||
+        out->measurement.fit == MU_MODEL_WINDOW) return 1;
+    out->error = MU_SESSION_RESOURCE;
+    return 0;
+}
+
+/* The active request exceeded a measured limit. Replace the private
+ * protocol before removing any public groups. Index size and escaping need
+ * not be monotone. Test complete cuts in order, keeping the latest group. */
+static int rebuild_native(const mu_session_config_t *c, void *state, mu_host_context_t *candidate,
+                          unsigned char *destination, mu_session_result_t *out,
+                          struct mu_decision_snapshot *snapshot)
+{
+    const mu_context_t *source = &candidate->source.context;
+    size_t cut = candidate->first_record;
+    while (cut < source->count) {
+        candidate->first_record = cut;
+        mu_json_writer_close(&snapshot->writer);
+        if (!compact(c, NULL, candidate, MU_MEMORY_NATIVE, destination, out, snapshot) ||
+            cancelled(c) || !measure(c, state, candidate, out)) return 0;
+        if (out->measurement.fit == MU_MODEL_FITS) return 1;
+        do { ++cut; } while (cut < source->count && source->records[cut].kind != MU_RECORD_DECISION);
+    }
+    out->error = MU_SESSION_RESOURCE;
+    return 0;
+}
+
 mu_result_t mu_session_run(const mu_session_config_t *c,
                           const mu_model_adapter_t *model, const mu_model_adapter_t *summary,
                           const mu_tool_adapter_t *tools, const mu_host_storage_t *storage,
@@ -274,6 +316,7 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     unsigned char *summaries = NULL;
     void *state = NULL;
     unsigned slot = 0;
+    int full_prefix = 1;
     mu_result_t rc = MU_OK;
     if (!c || !model || !tools || !storage || !result || !c->policy.plan ||
         (c->host.journal && c->host.journal->stream)) return MU_INVALID_ARGUMENT;
@@ -287,6 +330,7 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
     if (rc != MU_OK) goto done;
     for (;;) {
         mu_memory_plan_t plan;
+        int native;
         const struct mu_decision_snapshot *previous = snapshot.writer.memory ? &snapshot : NULL;
         rc = mu_host_advance(state, mu_host_state_size(), &event);
         /* End the previous request's lookup scope before planning. Only a
@@ -302,22 +346,53 @@ mu_result_t mu_session_run(const mu_session_config_t *c,
             out.has_main = 1; break;
         }
         if (cancelled(c)) continue;
-        if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record, &plan) != MU_OK ||
+        if (c->measure) {
+            if (!c->decision || !c->decision->describe || c->decision->private_snapshot) {
+                out.error = MU_SESSION_POLICY; goto stop;
+            }
+            if (!measure(c, state, NULL, &out)) goto stop;
+        }
+        if (c->policy.plan(c->policy.configuration, &event.data.model.context, event.data.model.first_record,
+                           out.measurement.fit, &plan) != MU_OK ||
             !valid_plan(c, summary, &event.data.model, &plan, previous)) {
             out.error = MU_SESSION_POLICY; goto stop;
         }
+        native = plan.mode == MU_MEMORY_NATIVE;
+        if (native && out.measurement.fit == MU_MODEL_FITS) plan.mode = MU_MEMORY_KEEP;
         if (plan.mode != MU_MEMORY_KEEP) {
             mu_host_context_t candidate = { event.data.model, plan.first_record, {NULL, 0}, view, storage->record_capacity };
-            if (previous) mu_json_writer_close(&snapshot.writer);
-            slot = 1u - slot;
-            if (plan.mode != MU_MEMORY_WINDOW &&
-                !compact(c, summary, &candidate, plan.mode, summaries + slot * c->summary_bytes, &out, &snapshot)) goto stop;
+            size_t auxiliary = out.summary_dispatches;
+            unsigned next = 1u - slot;
+            if (native) {
+                if (!rebuild_native(c, state, &candidate, summaries + next * c->summary_bytes,
+                                    &out, &snapshot)) goto stop;
+                plan.first_record = candidate.first_record;
+            } else {
+                if (previous) mu_json_writer_close(&snapshot.writer);
+                if (plan.mode != MU_MEMORY_WINDOW &&
+                    !compact(c, summary, &candidate, plan.mode, summaries + next * c->summary_bytes,
+                             &out, &snapshot)) goto stop;
+            }
             if (cancelled(c)) continue;
             if (mu_host_set_context(state, mu_host_state_size(), &candidate) != MU_OK) {
                 out.error = MU_SESSION_POLICY; goto stop;
             }
+            slot = next;
+            /* Replacing only private messages leaves every observation
+             * visible unless the journal already owns an older prefix. */
+            full_prefix = (!event.data.model.archived_records && plan.first_record == 1) ||
+                (plan.mode == MU_MEMORY_ADAPTIVE && auxiliary == out.summary_dispatches);
         }
+        if (c->selected) {
+            const mu_context_t *source = &event.data.model.context;
+            size_t cut = plan.first_record;
+            c->selected(c->selection_context, cut < source->count ? source->records[cut].request_id : SIZE_MAX,
+                        full_prefix);
+        }
+        if (cancelled(c)) continue;
         if (!dispatch(c, &out, 0)) goto stop;
+        if (native && out.measurement.request_bytes > out.peak_request_bytes)
+            out.peak_request_bytes = out.measurement.request_bytes;
         if (snapshot.writer.memory) {
             snapshot.model = event.data.model.request_id;
             c->decision->private_snapshot = &snapshot;

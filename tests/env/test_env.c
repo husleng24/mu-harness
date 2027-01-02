@@ -297,6 +297,12 @@ int main(void)
     CHECK(!mu_env_close(env) && access("project-check", F_OK));
     cfg.write = 1; cfg.timeout_ms = 5000; cfg.logs = mu_jobs_log_open();
     CHECK(cfg.logs && !mu_jobs_background(cfg.logs));
+    {
+        uint64_t deadline = UINT64_MAX;
+        cfg.work_deadline_ms = &deadline;
+        CHECK(!mu_env_open(&cfg)); /* Requires a repository lease. */
+        cfg.work_deadline_ms = NULL;
+    }
 #ifdef __linux__
     check_channel(cfg);
 #endif
@@ -324,7 +330,7 @@ int main(void)
     CHECK(!mu_env_run(env, "..", argv, &cancel, &result) && result.error && !result.started);
     CHECK(!mu_env_run(env, ".", argv, &cancel, &result));
     CHECK(result.started && result.code == 7 && result.error && *result.log && !result.incomplete);
-    CHECK(!result.confined_failure);
+    CHECK(!result.confined_failure && !result.repository_settled);
     CHECK(result.streams[0].omitted && !memcmp(result.streams[0].bytes, "01234", 5));
     strcpy(log, result.log);
     {

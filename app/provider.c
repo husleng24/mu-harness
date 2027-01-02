@@ -137,6 +137,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
     uint32_t max_tokens = o->max_tokens;
     *error = "Invalid provider/model configuration";
     if (o->name == NULL || o->model == NULL || !*o->model || strlen(o->model) >= 128 ||
+        (o->native && (strcmp(o->name, "deepseek") || strcmp(o->model, "deepseek-flash"))) ||
         o->instructions == NULL || strlen(o->instructions) > 16384 || o->requests == 0) return NULL;
     /* This option belongs to a documented service parameter, not a universal
      * model capability. Reject unsupported selections before loading identity.
@@ -226,7 +227,7 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *o, mu_model_adapter
     }
 #endif
     if (p->chat.post != NULL) {
-        *adapter = mu_chat_model(&p->chat);
+        *adapter = o->native ? mu_chat_native(&p->chat) : mu_chat_model(&p->chat);
         *error = NULL;
         return p;
     }

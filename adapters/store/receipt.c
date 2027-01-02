@@ -138,24 +138,11 @@ int mu_db_review_jobs(mu_store_t *s, size_t task)
 
 /* The single-task writer has matched the entire staged observation. Keep
  * its attempt effectful until this same publication transaction commits. */
-static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e)
+static int settle_failure(mu_store_t *s, const mu_journal_entry_t *e, const char *kind)
 {
     const mu_record_t *r = e->records.records;
-    const mu_receipt_t *receipt = s->receipt;
-    const char *kind;
     sqlite3_stmt *q;
-    if (s->multi || e->stream || !e->first || r->data.observation.status != MU_ACTION_ERROR) return 0;
-    if (receipt->checked_request || receipt->conflict_request) {
-        if (receipt->confined_request || r->request_id != s->eligible_request) return 0;
-        if (s->eligible == MU_STORE_EDIT && !receipt->checked_request &&
-            r->request_id == receipt->conflict_request) kind = "conflict";
-        else if (s->eligible == MU_STORE_CHECK && !receipt->conflict_request &&
-                 r->request_id == receipt->checked_request) kind = "checked";
-        else return 0;
-    } else {
-        if (!s->disposable || r->request_id != receipt->confined_request) return 0;
-        kind = "confined";
-    }
+    if (!kind || s->multi || e->stream || !e->first || r->data.observation.status != MU_ACTION_ERROR) return 0;
     q = prepare(s, "UPDATE attempts SET kind=?6 WHERE run=?1 AND stream=0 AND request=?2 "
         "AND first_idx=?3 AND model=?4 AND action=?5 AND kind='effect' AND reviewed=0");
     return changed(s, q, q && number(q, 1, s->run) && number(q, 2, r->request_id) && number(q, 3, e->first) &&
@@ -169,22 +156,21 @@ int mu_db_receipt_attempt(mu_store_t *s, const mu_journal_entry_t *e, int reader
 {
     mu_receipt_t *r = s->receipt;
     if (!r) return 1;
-    mu_receipt_reset_attempt(r);
-    s->eligible = MU_STORE_EFFECT;
+    s->observed_failure = NULL;
+    s->eligible = MU_RECEIPT_EFFECT;
     s->eligible_request = 0;
+    if (!reader && e->request->kind == MU_ACTION_REQUEST && !e->stream && (s->classify || s->disposable)) {
+        /* An unclassified disposable task only admits confined failures. */
+        s->eligible = s->classify ? s->classify(e->request->data.action.action.name) : MU_RECEIPT_PROCESS;
+        s->eligible_request = e->request->id;
+    }
+    mu_receipt_prepare(r, s->eligible_request, s->eligible);
     if (reader) return 1;
     if (e->request->kind == MU_MODEL_REQUEST) {
         if (!r->budget.granted) return 1;
         if (!mu_budget_left(r->budget)) return 0;
         ++r->budget.charged;
-    } else {
-        if (s->classify && !e->stream) {
-            s->eligible = s->classify(e->request->data.action.action.name);
-            s->eligible_request = e->request->id;
-            if (s->eligible == MU_STORE_EDIT) r->edit_attempt = s->eligible_request;
-        }
-        r->uncertain = 1;
-    }
+    } else r->uncertain = 1;
     return save(s, s->task, r, 0);
 }
 
@@ -203,17 +189,17 @@ int mu_db_receipt_write(mu_store_t *s, size_t task, const mu_journal_entry_t *e)
     }
     if (e) {
         const mu_record_t *record = e->records.records;
+        const char *failure = record->request_id == s->eligible_request ?
+            mu_receipt_failure(r, s->eligible_request, s->eligible, s->disposable) : NULL;
         /* The adapter must already have supplied evidence for this attempt
          * when its observation arrives. Late claims cannot promote old rows. */
-        if (e->phase == MU_JOURNAL_OBSERVED && (e->stream || record->kind != MU_RECORD_OBSERVATION ||
-            record->request_id != s->eligible_request ||
-            (s->eligible == MU_STORE_CHECK && record->request_id != r->checked_request) ||
-            (s->eligible == MU_STORE_EDIT && record->request_id != r->conflict_request)))
-            s->eligible_request = 0;
+        if (e->phase == MU_JOURNAL_OBSERVED)
+            s->observed_failure = !e->stream && record->kind == MU_RECORD_OBSERVATION ? failure : NULL;
         if (record->kind != MU_RECORD_OBSERVATION) return 1;
         if (e->phase == MU_JOURNAL_PUBLISHED) {
-            if (r->confined_request || r->checked_request || r->conflict_request) {
-                if (!r->uncertain || !settle_failure(s, e)) return 0;
+            if (mu_receipt_claims(r)) {
+                if (!r->uncertain || !failure || !s->observed_failure ||
+                    strcmp(s->observed_failure, failure) || !settle_failure(s, e, failure)) return 0;
                 mu_receipt_reset_attempt(r);
                 s->eligible_request = 0;
             } else if (record->data.observation.status != MU_ACTION_OK || !r->uncertain) return 1;

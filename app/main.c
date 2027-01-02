@@ -74,6 +74,14 @@ static mu_posix_result_t usage(void)
                "  mu run [--provider NAME] --model ID --workspace /directory --allow-read\n"
                MU_RUN_OPTIONS
 #ifdef MU_WITH_RESTRICTED
+#ifdef MU_WITH_ISOLATED
+               "  mu run --runtime isolated [--deployment /trusted/dir] [--workspace .] [--path PATH] [--add PATH]\n"
+               "    [--budget-cny AMOUNT] [--max-tokens N|auto] [--work-seconds N] [--requests N] [--steps N]\n"
+               "    [--verify SCRIPT] [--output PATCH] [--preview-inputs] -- TASK\n"
+               "    --preview-inputs lists local inputs without an API key or guest launch.\n"
+               "    --max-tokens auto requires --budget-cny and adjusts output to the remaining balance.\n"
+               "    DeepSeek Flash / high in a disposable Linux workspace. See docs/isolated.md.\n"
+#endif
                "  mu run --runtime restricted --deployment /trusted/dir --manifest /inputs.json [--full-build]\n"
                "    --provider stdio --model ID --workspace /directory --allow-read --requests N [options] -- TASK\n"
 #ifdef MU_WITH_TUI
@@ -91,16 +99,20 @@ static mu_posix_result_t usage(void)
                "--allow-search permits listing paths, scanning file contents and sending matches. Requires --allow-read.\n"
                "--activity lists operation IDs, observed change paths and command exits on stderr after the task.\n"
                "Omitted --provider selects codex; unavailable providers fail without fallback.\n"
-               "--requests is required and shared by main/summary tasks. No retries. Memory is volatile by default.\n"
+               "Ordinary runs require --requests, shared by main/summary tasks. No retries. Memory is volatile by default.\n"
                MU_RUN_HELP
+#endif
+               "";
+    /* Keep each concatenated literal within C99's 4095-byte guarantee
+     * even when every optional command is enabled. */
+    static const char local[] =
+#ifdef MU_WITH_RUN
 #ifdef MU_WITH_STORE
                "--store saves public task/tool text; --handoff sends selected history to the configured model in a new run.\n"
                "--recall sends one matching note to a read-only, non-persistent task; no fallback on a miss.\n"
 #endif
                "API keys if compiled: MU_KIMI_API_KEY, MU_GLM_API_KEY, MU_DEEPSEEK_API_KEY, MU_DOUBAO_API_KEY, MU_GEMINI_API_KEY.\n"
 #endif
-               "";
-    static const char local[] =
 #ifdef MU_WITH_STORE
                "  mu memory inspect|export DIR\n  mu memory artifact DIR RUN RECORD\n"
                "  mu memory review DIR RUN REQUEST --reconciled\n  mu memory resources DIR LATEST_RUN --reconciled\n"
@@ -367,6 +379,10 @@ int main(int argc, char **argv)
 #endif
         ) && !strcmp(argv[2], "--runtime")) {
         if (argc < 4) return 2;
+#ifdef MU_WITH_ISOLATED
+        if (!strcmp(argv[3], "isolated") && !strcmp(argv[1], "run"))
+            return mu_isolated_command(argc - 4, argv + 4, &stop_requested);
+#endif
         if (!strcmp(argv[3], "restricted"))
             return mu_repository_command(argc - 4, argv + 4, !strcmp(argv[1], "tui"), &stop_requested);
         if (strcmp(argv[3], "local")) return 2;

@@ -159,7 +159,7 @@ static mu_model_adapter_t model(fixture_t *f)
     if (f->protocol == 1) { f->anthropic = (mu_anthropic_config_t){"model", "POLICY_ONLY", 4096, f, post}; return mu_anthropic_model(&f->anthropic); }
 #endif
 #ifdef MU_WITH_CHAT
-    if (f->protocol == 2) { f->chat = (mu_chat_config_t){"model", "POLICY_ONLY", 4096, f, post, NULL}; return mu_chat_model(&f->chat); }
+    if (f->protocol == 2) { f->chat = (mu_chat_config_t){"model", "POLICY_ONLY", 4096, f, post, NULL, NULL}; return mu_chat_model(&f->chat); }
 #endif
 #ifdef MU_WITH_GEMINI
     if (f->protocol == 3) { f->gemini = (mu_gemini_config_t){"POLICY_ONLY", 4096, f, post}; return mu_gemini_model(&f->gemini); }

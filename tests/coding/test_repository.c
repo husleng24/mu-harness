@@ -9,6 +9,7 @@
 #include "shared/json.h"
 #include "platform/clock.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -162,7 +163,47 @@ static void selection(mu_env_config_t cfg, int repository)
     proposal.arguments = bytes("{\"command\":\"true\",\"cwd\":\".\",\"evidence\":{\"job\":\"0123456789abcdef\","
                                "\"stream\":\"stderr\",\"offset\":18446744073709551615,\"length\":2}}");
     CHECK(tools.validate(state, &proposal));
+    proposal.arguments = bytes("{\"command\":\"true\",\"cwd\":\".\",\"test\":true}");
+    CHECK(tools.validate(state, &proposal));
     CHECK(!tools.close(state));
+}
+
+static void interrupted_check(mu_env_config_t cfg, int native)
+{
+    mu_receipt_t receipt = {.native=native};
+    mu_local_selection_t local = {.workspace=cfg.workspace, .expected=cfg.identity,
+                                  .process_timeout_ms=3000, .runtime=cfg.runtime};
+    mu_tool_adapter_t tools = mu_local_select(&local, (mu_local_scope_t){.write=1, .exec=1, .receipt=&receipt});
+    mu_request_t req = {.id=42, .kind=MU_ACTION_REQUEST};
+    mu_action_t *action = &req.data.action.action;
+    mu_tool_output_t out;
+    mu_json_t json = {0};
+    yyjson_val *root;
+    void *owner;
+    CHECK(!tools.open(tools.configuration, &owner));
+    action->name = bytes("bash");
+    action->arguments = bytes("{\"command\":\"true\",\"cwd\":\".\",\"test\":1}");
+    CHECK(tools.validate(owner, action));
+    action->arguments = native ?
+        bytes("{\"cwd\":\".\",\"command\":\"echo before > /scratch/tag; printf partial; sleep 15\",\"test\":true}") :
+        bytes("{\"cwd\":\".\",\"command\":\"echo before > /scratch/tag; printf partial; sleep 15\"}");
+    CHECK(!tools.validate(owner, action) && !tools.execute(owner, &req, &running, &out));
+    CHECK(out.status == MU_ACTION_ERROR && receipt.confined_request == (native ? 42u : 0u));
+    CHECK(mu_json_read(&json, out.output.data, out.output.size, MU_LOCAL_OUTPUT_CAP));
+    root = yyjson_doc_get_root(json.doc);
+    CHECK(yyjson_is_true(yyjson_obj_get(root, "timed_out")) && yyjson_equals_str(yyjson_obj_get(root, "stdout"), "partial"));
+    CHECK(native ? yyjson_is_true(yyjson_obj_get(root, "repository_settled")) : !yyjson_obj_get(root, "repository_settled"));
+    mu_json_close(&json);
+    if (native) {
+        mu_receipt_reset_attempt(&receipt);
+        ++req.id;
+        action->arguments = bytes("{\"cwd\":\".\",\"command\":\"test $(cat /scratch/tag) = before && "
+            "echo pass > sample_py.py && python3 -B -m py_compile sample_py.py && "
+            "test ! -e __pycache__ && test -d /scratch/pycache/workspace && rm sample_py.py\",\"test\":true}");
+        CHECK(!tools.validate(owner, action) && !tools.execute(owner, &req, &running, &out));
+        CHECK(out.status == MU_ACTION_OK && !receipt.confined_request);
+    }
+    CHECK(!tools.close(owner));
 }
 
 static void controls(mu_env_config_t cfg, const char *group)
@@ -178,6 +219,8 @@ static void controls(mu_env_config_t cfg, const char *group)
     size_t n;
     selection(cfg, 0);
     selection(cfg, 1);
+    interrupted_check(cfg, 0);
+    interrupted_check(cfg, 1);
     {
         mu_env_config_t reader = cfg;
         reader.timeout_ms = 0;
@@ -194,7 +237,8 @@ static void controls(mu_env_config_t cfg, const char *group)
     env = mu_env_open(&cfg);
     CHECK(env && !chmod(cfg.workspace, 0755));
     CHECK(!mu_env_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-    CHECK(!r.started && !r.confined_failure && r.error && strstr(r.error, "no unrestricted fallback"));
+    CHECK(!r.started && !r.confined_failure && !r.repository_settled && r.error &&
+          strstr(r.error, "no unrestricted fallback"));
     CHECK(!chmod(cfg.workspace, 0700) && !mu_env_close(env));
     CHECK(!mu_runtime_open(cfg.workspace, cfg.workspace, group, 0, &why) && why);
     CHECK(!mu_runtime_open(cfg.workspace, "/tmp/invalid", "/tmp", 0, &why) && why);
@@ -273,25 +317,43 @@ static void controls(mu_env_config_t cfg, const char *group)
     CHECK(!mu_env_analyze(env, &span, ".", read, &running, &r) && r.error && !r.started);
     CHECK(r.disclosure.sampled && !r.disclosure.end && !r.disclosure.prepared);
     CHECK(!mu_env_run(env, ".", (const char *const[]){"sh", "-c", "echo X >/scratch/tag; exit 7", NULL},
-                              &running, &r) && r.code == 7 && r.confined_failure && r.error);
-    shell(env, "test $(cat /scratch/tag) = X");
+                              &running, &r) && r.code == 7 && r.confined_failure && r.repository_settled && r.error);
+    CHECK(shell(env, "test $(cat /scratch/tag) = X").repository_settled);
     deadline = mu_posix_now_ms() + 150;
     CHECK(!mu_env_run(env, ".", loop, &(mu_cancel_t){stop, &deadline}, &r) && r.started && r.cancelled &&
-          !r.confined_failure);
+          !r.confined_failure && !r.repository_settled);
     CHECK(!mu_env_close(env) && !mu_jobs_close(cfg.logs));
     cfg.timeout_ms = 150;
     cfg.logs = NULL;
     env = mu_env_open(&cfg);
     CHECK(env && !mu_env_run(env, ".", loop, &running, &r) && r.started && r.timed_out &&
-          !r.confined_failure && !mu_env_close(env));
+          !r.confined_failure && r.repository_settled && !mu_env_close(env));
     cfg.timeout_ms = 10000;
+    /* The grant is live per invocation. Expiry before launch is a
+     * settled timeout only after the usual lease and cleanup checks. */
+    deadline = 0;
+    cfg.work_deadline_ms = &deadline;
+    env = mu_env_open(&cfg);
+    CHECK(env && mu_env_matches(env, &cfg));
+    cfg.work_deadline_ms = NULL;
+    CHECK(!mu_env_matches(env, &cfg));
+    CHECK(!mu_env_run(env, ".", loop, &running, &r) && !r.started && r.timed_out &&
+          r.error && !strcmp(r.error, "timeout_before_fork") && r.repository_settled);
+    deadline = mu_posix_now_ms() + 150;
+    CHECK(!mu_env_run(env, ".", (const char *const[]){"sleep", "3", NULL}, &running, &r) &&
+          r.started && r.timed_out && !r.confined_failure && r.repository_settled);
+    deadline = UINT64_MAX;
+    CHECK(shell(env, "true").repository_settled && !mu_env_close(env));
     env = mu_env_open(&cfg);
     fail_reap = 1;
     CHECK(env && mu_env_run(env, ".", (const char *const[]){"true", NULL}, &running, &r));
-    CHECK(r.started && r.error && !r.confined_failure && mu_env_close(env));
+    CHECK(r.started && r.error && !r.confined_failure && !r.repository_settled && mu_env_close(env));
     CHECK(!mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
+    CHECK(mu_runtime_discard_scratch(cfg.runtime, &running));
     fail_reap = 0;
     CHECK(!mu_env_close(env) && mu_runtime_matches(cfg.runtime, cfg.workspace, cfg.identity, 1));
+    deadline = 0;
+    CHECK(mu_runtime_discard_scratch(cfg.runtime, &(mu_cancel_t){stop, &deadline}));
 }
 
 /* This offline policy sees only the normal model context. Determine both
@@ -570,7 +632,7 @@ static void repair(mu_env_config_t cfg, int expected)
     mu_session_result_t result;
     mu_task_t *task;
     policy_t p = {.deny = expected == 0};
-    mu_model_adapter_t model = {&p, 2, 4096, open_policy, prepare, commit, discard, done};
+    mu_model_adapter_t model = {&p, 2, 4096, open_policy, prepare, commit, discard, done, NULL};
     const char *error;
     session.host.authorize = approve;
     session.host.authorization_context = &p;
@@ -672,7 +734,7 @@ static int decision_task(mu_env_config_t cfg, const char *directory, int refuse)
     policy_t p = {.decision = 1, .refuse_lookup = refuse};
     mu_run_options_t o = mu_run_options_defaults();
     mu_submission_policy_t policy = {.context = &p, .authorize = review_command};
-    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done, NULL}};
     mu_submission_t *owner = NULL;
     const mu_submission_result_t *r;
     const char *error;
@@ -709,7 +771,7 @@ static int recorded(mu_env_config_t cfg, const char *mode, const char *directory
     policy_t p = {.launch_fault = !strcmp(mode, "launch-fault")};
     mu_run_options_t o = mu_run_options_defaults();
     mu_submission_policy_t policy = {.context = &p, .authorize = review_command};
-    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done, NULL}};
     mu_submission_t *owner = NULL;
     const mu_submission_result_t *r;
     mu_store_t *store;
@@ -785,7 +847,7 @@ static void owned_task(const mu_repository_config_t *config, const char *mode, c
                   .refuse_lookup = !strcmp(mode, "owned-deny")};
     mu_run_options_t o = mu_run_options_defaults();
     mu_submission_policy_t policy = {.context = &p, .authorize = review_command, .cancel = {cancelled, &p}};
-    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, prepare, commit, discard, done, NULL}};
     mu_submission_t *owner = NULL;
     mu_repository_t *review = NULL;
     const mu_submission_result_t *r;
@@ -939,7 +1001,7 @@ static void mixed(mu_repository_config_t config, const char *mode)
     policy_t p = {0};
     mu_run_options_t o = mu_run_options_defaults();
     mu_submission_policy_t policy = {.context = &p, .authorize = mixed_approve, .cancel = {cancelled, &p}};
-    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, mixed_prepare, commit, discard, done}};
+    mu_agent_model_t model = {.adapter = {&p, 2, 4096, open_policy, mixed_prepare, commit, discard, done, NULL}};
     mu_submission_t *owner = NULL;
     config.files = files;
     config.count = sizeof(files)/sizeof(*files);
@@ -1007,6 +1069,76 @@ static void mixed(mu_repository_config_t config, const char *mode)
     CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
 }
 
+/* A frozen diff can be reconstructible without passing a verifier. */
+static void autonomous_cases(mu_repository_config_t config, const char *mode)
+{
+    const mu_repository_input_t files[] = {{"input", 1}, {"blob", 0}, {"empty/0", 1}};
+    const char *verify[] = {"/bin/sh", "-ec", "test ! -e /scratch/build; touch /scratch/ran; "
+                            "test ! -e input && cat new/file", NULL};
+    const char *patch, *why;
+    const mu_repository_path_t *ops;
+    mu_repository_t *repo = NULL;
+    mu_env_config_t cfg = {.write = 1, .timeout_ms = 5000};
+    mu_env_t *env;
+    mu_execution_t facts;
+    mu_replacement_t effect;
+    int changed_source = !strcmp(mode, "build-auto-skip-source");
+    int changed_work = !strcmp(mode, "build-auto-skip-work");
+    int extra = !strcmp(mode, "build-auto-skip-extra");
+    int drift = changed_source || changed_work || extra;
+    int skip = !strcmp(mode, "build-auto-skip") || drift;
+    int pass = !strcmp(mode, "build-auto-pass");
+    config.full_build = config.autonomous = 1;
+    config.files = files;
+    config.count = sizeof(files) / sizeof(*files);
+    CHECK(!mu_repository_open(&config, &running, &repo));
+    CHECK(!mu_repository_verified(repo) && (cfg.runtime = mu_repository_candidate(repo, &cfg.workspace, &cfg.identity)));
+    env = mu_env_open(&cfg);
+    CHECK(env);
+    shell(env, "mkdir /scratch/build; echo original > /scratch/build/result; "
+               "rm empty/0; mkdir new; mv input new/file; chmod 644 new/file; touch another");
+    if (!strcmp(mode, "build-auto-link")) shell(env, "ln -s new/file alias");
+    if (!strcmp(mode, "build-auto-blob")) shell(env, "rm blob");
+    if (!strcmp(mode, "build-auto-case")) shell(env, "touch New");
+    if (!strcmp(mode, "build-auto-binary")) shell(env, "printf '\\0' >binary");
+    CHECK(!mu_env_close(env));
+    if (!strcmp(mode, "build-auto-scratch-link")) {
+        /* Removing this alias before validation would hide a multi-link candidate. */
+        int slot = open(config.slot, O_RDONLY | O_DIRECTORY);
+        CHECK(slot >= 0 && !linkat(slot, "workspace/new/file", slot, "scratch/alias", 0) && !close(slot));
+    } else if (!strcmp(mode, "build-auto-scratch-replaced")) {
+        /* Same parent, permissions and device, different directory identity. */
+        int slot = open(config.slot, O_RDONLY | O_DIRECTORY);
+        CHECK(slot >= 0 && !renameat(slot, "scratch", slot, "original") &&
+              !mkdirat(slot, "scratch", 0700) && !close(slot));
+        append(config.slot, "scratch/result", "replacement");
+    }
+    why = mu_repository_review(repo, skip ? NULL : verify, skip ? NULL : pass ? "start\n" : "wrong\n",
+                               &running, &facts, &patch);
+    if (!skip && !pass && strcmp(mode, "build-auto-fail")) {
+        CHECK(why && !patch && !facts.started && !mu_repository_verified(repo));
+        CHECK(facts.error && !strcmp(facts.error, "not_executed"));
+        CHECK(!mu_repository_operations(repo, &ops) && !ops);
+    } else {
+        CHECK(!why && patch && mu_repository_verified(repo) == pass);
+        CHECK(skip ? (!facts.started && !strcmp(facts.error, "not_executed")) : (facts.started && !facts.code));
+        CHECK(mu_repository_operations(repo, &ops) == 4);
+        CHECK(!strcmp(ops[0].before, "input") && !ops[0].after);
+        CHECK(!strcmp(ops[1].before, "empty/0") && !ops[1].after);
+        CHECK(!ops[2].before && !strcmp(ops[2].after, "another"));
+        CHECK(!ops[3].before && !strcmp(ops[3].after, "new/file"));
+        if (changed_source) append(config.source, "input", "later");
+        if (changed_work) append(config.slot, "workspace/new/file", "later");
+        if (extra) append(config.slot, "frozen/unexpected", "later");
+        if (drift) {
+            CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied);
+        } else {
+            CHECK(!mu_repository_publish(repo, &running, &effect) && effect.applied == 1 && effect.durable);
+        }
+    }
+    CHECK(mu_repository_publish(repo, &running, &effect) && !effect.applied && !mu_repository_close(repo));
+}
+
 /* One binary dependency at the raw limit, 64 extra empty inputs and one
  * editable text file. A late byte differs without changing text or length. */
 static void build_cases(mu_repository_config_t config, const char *mode)
@@ -1023,6 +1155,10 @@ static void build_cases(mu_repository_config_t config, const char *mode)
     mu_execution_t facts;
     mu_replacement_t effect;
     int edit = !strcmp(mode, "build-edit") || !strcmp(mode, "build-drift");
+    if (!strncmp(mode, "build-auto-", 11)) {
+        autonomous_cases(config, mode);
+        return;
+    }
     for (i = 0; i < 64; ++i) {
         CHECK(snprintf(names[i], sizeof(names[i]), "empty/%zu", i) > 0);
         files[i + 2].path = names[i];
@@ -1038,7 +1174,7 @@ static void build_cases(mu_repository_config_t config, const char *mode)
         policy_t p = {.idle=1};
         mu_run_options_t o = mu_run_options_defaults();
         mu_submission_policy_t policy = {.context=&p, .authorize=review_command, .cancel={cancelled, &p}};
-        mu_agent_model_t model = {.adapter={&p, 2, 4096, open_policy, prepare, commit, discard, done}};
+        mu_agent_model_t model = {.adapter={&p, 2, 4096, open_policy, prepare, commit, discard, done, NULL}};
         mu_submission_t *owner = NULL;
         config.version_bytes = 0;
         o.repository = &config;

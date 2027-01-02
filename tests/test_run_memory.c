@@ -609,6 +609,62 @@ static void guidance_run(mu_memory_mode_t mode, const char *rule, size_t keep)
     CHECK(!rmdir("src") && !fchdir(cwd) && !close(cwd) && !rmdir(root));
 }
 
+static mu_model_measurement_t unexpected_measurement(void *state, const mu_model_input_t *input,
+    const mu_tool_spec_t *tools, size_t count, const mu_request_t *request)
+{
+    (void)state; (void)input; (void)tools; (void)count; (void)request;
+    CHECK(0);
+    return (mu_model_measurement_t){0};
+}
+
+/* A local Native task must reject an isolated-only admission check before
+ * opening a workspace. No model dispatch takes place during preparation. */
+static int unexpected_reservation(void *context)
+{
+    (void)context;
+    CHECK(0);
+    return 0;
+}
+
+#ifdef MU_WITH_STORE
+static int stop_before_repository(void *context) { (void)context; return 1; }
+#endif
+
+static void reservation_scope(const char *workspace)
+{
+    mu_run_options_t o = mu_run_options_defaults();
+    mu_submission_t *s = NULL;
+    mu_submission_policy_t policy = {.reserve_model = unexpected_reservation, .measure = unexpected_measurement};
+    o.memory = (mu_memory_options_t){.mode = MU_MEMORY_NATIVE};
+    o.task.text = "Read the project";
+    o.task.workspace = workspace;
+    o.task.allow_read = 1;
+    o.task.requests = 2;
+    CHECK(mu_submission_open(&o, &policy, &s));
+    CHECK(!mu_submission_close(&s));
+    policy.reserve_model = NULL;
+    CHECK(!mu_submission_open(&o, &policy, &s));
+    CHECK(mu_submission_result(s)->receipt->native);
+    CHECK(!mu_submission_close(&s));
+#ifdef MU_WITH_STORE
+    {
+        mu_repository_config_t repo = {.full_build = 1};
+        policy.reserve_model = unexpected_reservation;
+        policy.cancel.requested = stop_before_repository;
+        o.task.workspace = NULL;
+        o.repository = &repo;
+        o.directory = "unused";
+        /* Only an autonomous journal should reach the cancellation check
+         * preceding repository setup. Neither case opens a guest or journal. */
+        CHECK(mu_submission_open(&o, &policy, &s) && !mu_submission_result(s)->cancelled);
+        CHECK(!mu_submission_close(&s));
+        repo.autonomous = 1;
+        CHECK(mu_submission_open(&o, &policy, &s) && mu_submission_result(s)->cancelled);
+        CHECK(!mu_submission_close(&s));
+    }
+#endif
+}
+
 static void guidance(void)
 {
     char large[8194];
@@ -636,6 +692,7 @@ int main(void)
     char *args[] = {"--provider", "deepseek", "--model", "fixture-model", "--workspace", workspace, "--allow-read", "--requests", "4",
         "--steps", "8", "--memory", "summary", "--memory-trigger-groups", "1", "--memory-keep-groups", "0", "--", "sum observations"};
     CHECK(saved_out >= 0 && saved_err >= 0 && capture && mkdtemp(workspace));
+    reservation_scope(workspace);
     CHECK(snprintf(path, sizeof(path), "%s/facts", workspace) > 0);
     CHECK(dup2(fileno(capture), STDOUT_FILENO) >= 0 && dup2(fileno(capture), STDERR_FILENO) >= 0);
     for (i = 0; i < 3; ++i) {

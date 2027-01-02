@@ -14,13 +14,15 @@ typedef enum {
     MU_MEMORY_SUMMARY, /**< Summarize omitted original evidence before rebuilding. */
     MU_MEMORY_ADAPTIVE, /**< Preserve the prefix as text, requesting a summary only if too large. */
     MU_MEMORY_DECISION, /**< Recompute scoped state and references with each rolling window. */
-    MU_MEMORY_CHECKPOINT /**< Freeze historical evidence between complete-group rebuilds. */
+    MU_MEMORY_CHECKPOINT, /**< Freeze historical evidence between complete-group rebuilds. */
+    MU_MEMORY_CAPACITY, /**< Select KEEP or CHECKPOINT using the measured current request. */
+    MU_MEMORY_NATIVE   /**< Rebuild only under measured model-window or local byte pressure. */
 } mu_memory_mode_t;
 
 /** Built-in policy configuration, borrowed unchanged throughout selection. */
 typedef struct {
     mu_memory_mode_t mode; /**< KEEP is identity; SUMMARY and ADAPTIVE authorize auxiliary work. */
-    size_t trigger_groups; /**< Rebuild above this many groups. Ignored for KEEP, zero for DECISION. */
+    size_t trigger_groups; /**< Rebuild above this many groups. Ignored for KEEP, zero for DECISION, CAPACITY and NATIVE. */
     size_t keep_groups;    /**< Number of most recent complete groups retained after rebuilding. */
 } mu_memory_options_t;
 
@@ -39,11 +41,13 @@ typedef struct {
      * @param[in,out] configuration Policy-owned state; never execution authority.
      * @param[in] source USER and committed hot groups; cuts are local to this array.
      * @param[in] first_record Current projection's retained suffix start.
+     * @param[in] capacity Unchanged request capacity classification, or MU_MODEL_UNMEASURED
+     * when no measurement was requested. No remote acceptance is implied.
      * @param[out] plan Non-NULL destination; unchanged on rejection.
      * @return MU_OK for a bounded plan, otherwise a visible error; no execution occurs.
      */
     mu_result_t (*plan)(void *configuration, const mu_context_t *source,
-                       size_t first_record, mu_memory_plan_t *plan);
+                       size_t first_record, mu_model_capacity_t capacity, mu_memory_plan_t *plan);
     /** Validate a completed auxiliary candidate, without running another task.
      * Inputs are call-borrowed. Output may borrow candidate or policy-owned data
      * until the runner copies it immediately after return. No mutation of source,
@@ -86,6 +90,12 @@ int mu_memory_options_valid(const mu_memory_options_t *options);
  * unversioned observations only. DECISION requires trigger_groups = 0
  * and rebuilds whenever the selected history exceeds keep_groups, so a new
  * observation cannot silently leave a stale state in an earlier projection.
+ * CAPACITY takes the same limits as DECISION and requires a byte-only measurement.
+ * It selects CHECKPOINT only on measured byte excess with more than keep_groups
+ * groups. Otherwise KEEP lets the adapter enforce its own final limit.
+ * NATIVE requires a measurement and both group counts zero. Its plan preserves the
+ * current cut. The session measures actual candidates to decide whether
+ * to append or rebuild, retaining the longest fitting complete suffix.
  * Values are caller-supplied. Invalid options fail when plan runs.
  * @param[in] options Caller-owned options, valid and unchanged until last plan.
  * @return Descriptor borrowing options; construction allocates nothing. finish

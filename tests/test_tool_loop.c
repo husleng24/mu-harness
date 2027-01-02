@@ -338,10 +338,12 @@ static void trusted_run(char *const argv[], int expected_exit)
 }
 /* An application policy can retain the failing batch and all later evidence
  * without knowing the number of actions or changing the repair adapter. */
-static mu_result_t from_failure(void *state, const mu_context_t *source, size_t first, mu_memory_plan_t *plan)
+static mu_result_t from_failure(void *state, const mu_context_t *source, size_t first,
+                                mu_model_capacity_t capacity, mu_memory_plan_t *plan)
 {
     size_t i, batch = first;
     (void)state;
+    (void)capacity;
     *plan = (mu_memory_plan_t){MU_MEMORY_KEEP, first};
     for (i = first; i < source->count; ++i) {
         const mu_record_t *r = &source->records[i];

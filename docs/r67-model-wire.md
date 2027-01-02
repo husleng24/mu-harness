@@ -20,6 +20,19 @@ python3 -IBS benchmarks/r67_r71/test_model_wire.py "$d/mu-study" -v
 
 ## 启动与事件
 
+### 原生单任务对照
+
+保留上面 `mus1` 的输入边界。新的日常对照在同一可信构建目录中单独重链，输出文件为 `mu-study-native`。两种版本可以同时存在。下列命令只在本地运行合成请求。
+
+```sh
+python3 -IBS benchmarks/r67_r71/model_wire.py "$d" --native >"$d/proof-native.json"
+python3 -IBS benchmarks/r67_r71/test_model_wire.py "$d/mu-study-native" --native -v
+```
+
+启动器以 `model_wire.step(sock, exchange, events, deadline=deadline, native=True)` 选择新协议。帧头标记为 `mus2`，请求上限 1,048,576 字节，与客机外层通道相同。响应仍限 1 MiB，序号、截止、关联和禁止重发的要求保持不变。两端都需预先选择版本，拒绝收到其他版本的帧。二进制中的标记和上限在重链时确定，不读取运行期参数协商。试验报告记录 `wire`、`request_bytes` 和重链摘要，不能把试验通道上限当作[模型窗口或产品内存预算](native-chat.md)。
+
+### 原始 mus1 通道
+
 仅由受信启动器在断网专用客机内运行试验版。每个 Run 新建私有 Unix 流套接字对，启动器持有服务端，CLI 只继承对端。审批终端和[隔离检查通道](check-supervisor.md)始终分开。CLI 子进程的环境只传递受信启动器允许的固定变量与下面两个值，禁用真实密钥。示例中 `deadline` 为本轮获准截止时间转换后的单调秒。
 
 ```python

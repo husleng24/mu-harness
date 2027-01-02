@@ -10,6 +10,8 @@
 
 `mu run --runtime restricted` 需要受信部署目录、显式清单与独立模型传输。`--full-build` 选择完整构建配额。配额不足或客机不可用时任务停止。参阅[准备环境、选择文件和单独导出补丁](restricted.md)。
 
+`mu run --runtime isolated` 使用[独立副本](isolated.md)和专用 DeepSeek Flash 通道。启动即授权在选定副本内开发。可先用 `--preview-inputs` 检查选区，实际启动会重新采集。核验结果、任务是否完成、补丁是否导出分别报告，导出需另行批准。
+
 ## 继续工作台会话
 
 同时启用 `MU_BUILD_TUI` 和 `MU_BUILD_STORE` 时，在空工作台用 `/sessions enable` 预览保存范围和期限，确认后执行 `/sessions on`。`mu -c` 或 `mu --continue` 在本地打开当前工作区最近的记录。`mu --resume` 显示列表，`mu --resume ID` 预览指定会话。只有 `/resume send 新指令` 会提交选定历史。以上参数仅用于工作台。详见[会话管理](session-management.md)。
@@ -35,6 +37,12 @@ ctest --test-dir build-tools --output-on-failure
 [编码工具](coding-tools.md)按授权提供 `read_file / read_evidence / write_file / apply_edits / bash / read_job` 和可选的 `find_paths / search_text`，通过既有工具接口与同一个 Host 调度。`--plan` 只读规划，`--diff` 和 `--check` 生成本地报告。进程、项目规则、Skills、MCP、委派和接收改动的选项见[任务操作说明](task-usage.md)。文件语义用 C 实现，底层使用 Linux 或 macOS 文件接口，进程管理使用对应的平台接口，编译、测试、Git 与 shell 使用现成程序。
 
 `mu run --allow-read` 默认使用 [Decision Memory](memory-usage.md#使用-decision)，提供 `read_file` 和同一任务内的 `read_evidence`。保留最近两组原始交互，较早的细节可按已列出的引用回查。用 `--memory keep` 恢复完整历史并关闭回查工具。默认无持久化或辅助模型请求。
+
+单任务 Chat 可以显式选择 [`--memory capacity`](memory-usage.md#按请求容量重建)。请求能放下时保留原生对话，超过本地字节上限时尝试一次历史重建。
+
+要让 Flash 同时按本地字节与模型窗口选择上下文，给普通单任务加 `--provider deepseek --model deepseek-flash --memory native`。该选项会改变上下文及执行回执处理，不新增读写权限或自动创建任务日志。不能指定保留组数或触发组数。具体边界见[原生会话](native-chat.md)与[记忆选项](memory-usage.md)。
+
+用 `--store DIR --handoff RUN` 显式继续时，Native 会对上次已记录的文件替换报告当前字节状态。即使内容相同，历史检查也可能依赖已改变的其他文件。要确认当前结果，仍需独立复验。
 
 加 `--allow-search` 授权列举路径、扫描工作区文件内容并发送匹配片段及路径。需要只读审阅时只开这两项。`--allow-write` 添加写入和精确编辑，`--allow-exec` 添加进程。两个开关均**需要逐次终端确认**。每次显示完整参数并要求新输入 `yes`，非交互默认拒绝。进程超时可通过 `--command-timeout-ms` 指定（默认 120000，1..3600000 ms，须同时开启 `--allow-exec`）。
 

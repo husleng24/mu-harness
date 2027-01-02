@@ -87,6 +87,25 @@ def _exit_code(row, operation):
     return code
 
 
+def _edit_failure(proposal, obs, attempt):
+    # Only the Store's settled attempt can establish the failure kind. Check the
+    # native evidence before redaction discards the error and proposal text.
+    require(proposal['name'] == 'apply_edits' and attempt['reviewed'] == 0
+            and obs and obs['published'] and obs['status'] == 'error')
+    edits = v.parse(proposal['body'])['edits']
+    receipt = v.parse(obs['body'])
+    require(type(edits) is list and 1 <= len(edits) <= 8
+            and receipt['applied'] is False and receipt['change'] is None
+            and receipt['durability_confirmed'] is False and receipt['cleanup_pending'] is False
+            and receipt['cleanup_error'] == 'none')
+    if attempt['kind'] == 'missing':
+        require(receipt['error'] == 'target_missing' and 'edit_index' not in receipt)
+    else:
+        index = v.integer(receipt['edit_index'], 1)
+        require(index <= len(edits) and (receipt['error'] in ('no_match', 'multiple_matches')
+                or (receipt['error'] == 'overlapping_edits' and index > 1)))
+
+
 def _call(proposal, obs, attempt, events, wire_call):
     model, action = proposal['request'], proposal['action']
     name = proposal['name']
@@ -109,6 +128,8 @@ def _call(proposal, obs, attempt, events, wire_call):
     if attempt:
         require((attempt['model'], attempt['action']) == (model, action))
         call['operation'] = attempt['kind']
+        if attempt['kind'] in ('conflict', 'missing'):
+            _edit_failure(proposal, obs, attempt)
     if obs:
         require((obs['model'], obs['action'], obs['request']) == (model, action, request))
         if attempt:

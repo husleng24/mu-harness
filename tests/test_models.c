@@ -389,7 +389,7 @@ static mu_model_adapter_t model(fixture_t *f)
     mu_http_post_fn transport = f->pressure ? large_post : f->session ? session_post : post;
 #ifdef MU_WITH_CHAT
     if (f->chat) {
-        f->chat_config = (mu_chat_config_t){ "test-model", "policy", 4096, f, transport, f->effort };
+        f->chat_config = (mu_chat_config_t){ "test-model", "policy", 4096, f, transport, f->effort, NULL };
         return mu_chat_model(&f->chat_config);
     }
 #endif

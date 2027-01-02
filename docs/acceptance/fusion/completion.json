@@ -1,0 +1,2104 @@
+{
+  "before": 1260216536,
+  "charged": 842991896,
+  "extra": 1000000000,
+  "first_dispatch_order": [
+    "shown-clean",
+    "shown-order",
+    "seek-order",
+    "seek-clean",
+    "shown-order-comment",
+    "shown-clean-comment",
+    "seek-clean-comment",
+    "seek-order-comment"
+  ],
+  "hold": 262144000,
+  "initial_order": {
+    "failed": [
+      "other"
+    ],
+    "records": {
+      "other": {
+        "changed": [
+          17,
+          29,
+          17,
+          29
+        ],
+        "start": [
+          3,
+          32,
+          3,
+          32
+        ],
+        "unchanged": true
+      },
+      "override": {
+        "changed": [
+          17,
+          29,
+          17,
+          29
+        ],
+        "start": [
+          10,
+          2,
+          10,
+          2
+        ],
+        "unchanged": true
+      },
+      "restart": {
+        "changed": [
+          17,
+          29,
+          17,
+          29
+        ],
+        "start": [
+          10,
+          32,
+          10,
+          32
+        ],
+        "unchanged": true
+      }
+    }
+  },
+  "position_limit": 386903067,
+  "rates": {
+    "hit": 4,
+    "miss": 200,
+    "output": 800
+  },
+  "remaining": 417224640,
+  "trials": {
+    "seek-clean": {
+      "changed": false,
+      "charged": 125578136,
+      "checks": [
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 29,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        [
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "search_text",
+        "search_text",
+        "bash"
+      ],
+      "handoff": {
+        "bytes": 63762,
+        "current": "441fb86bd0ecdefa541cb21ab975a5beb1e5841ccee28d0ec1db123855132b00",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "abff3c7d404852ef8590deaaea89ee9c25526b1f9b8ba43e6e6b9f2421b6fb5a",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": null
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [],
+        "original_fault_lines": [],
+        "parser_reads": [
+          8,
+          10,
+          12,
+          15,
+          20,
+          24,
+          29,
+          32
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 3,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 12,
+            "seq": 1,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 58,
+            "seq": 12,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 61,
+            "seq": 13,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 124,
+            "seq": 29,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 125,
+            "seq": 29,
+            "status": "ok"
+          }
+        ],
+        "answer": false,
+        "dispatches": 37,
+        "exit": 1,
+        "final": "441fb86bd0ecdefa541cb21ab975a5beb1e5841ccee28d0ec1db123855132b00",
+        "independent": "passed",
+        "initial": "39e574821a0189533441b48c583a3c60839312ec867007a720e34dd4cd6fd892",
+        "memory_error": "none",
+        "patch": "6673fd0fd463aa9deb8edea6c3595cb1a4a341c80ee3f28796c0a0d328279c07",
+        "verification": {
+          "failed": [],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                64,
+                3,
+                64
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 37,
+        "read_file": 55,
+        "search_text": 7
+      },
+      "reset_mentions": [],
+      "settled": 33,
+      "stop": "position",
+      "timeline": {
+        "at_answer": null,
+        "fault_in_read_file": [],
+        "priority_in_read_file": [
+          1,
+          2,
+          5,
+          6,
+          11,
+          12,
+          13,
+          15,
+          16,
+          18,
+          19,
+          20,
+          21,
+          29,
+          30,
+          32,
+          33
+        ],
+        "probe": null,
+        "verified": 33
+      },
+      "usage": {
+        "hit": 265984,
+        "input": 711823,
+        "miss": 445839,
+        "output": 44183
+      },
+      "writes": []
+    },
+    "seek-clean-comment": {
+      "changed": false,
+      "charged": 126361696,
+      "checks": [
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 12,
+          "verdict": "pass"
+        },
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 15,
+          "verdict": "pass"
+        },
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 30,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        [
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "bash",
+        "search_text",
+        "search_text",
+        "search_text"
+      ],
+      "handoff": {
+        "bytes": 63762,
+        "current": "bac5cb5314f50e98337da2987b104d3b32fd079c389f6c45c207e102b6a43480",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "47a3fdee501b67fb4b91bd9b077b14f3796a75f4c005804d9275ae9d0f1309b2",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": null
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 13,
+            "status": "ok"
+          }
+        ],
+        "original_fault_lines": [],
+        "parser_reads": [
+          4,
+          6,
+          7,
+          11,
+          15,
+          19,
+          23,
+          28,
+          34
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 10,
+            "seq": 1,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 56,
+            "seq": 12,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 67,
+            "seq": 15,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 68,
+            "seq": 15,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 106,
+            "seq": 25,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 121,
+            "seq": 29,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 123,
+            "seq": 30,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 124,
+            "seq": 30,
+            "status": "ok"
+          }
+        ],
+        "answer": false,
+        "dispatches": 38,
+        "exit": 1,
+        "final": "bac5cb5314f50e98337da2987b104d3b32fd079c389f6c45c207e102b6a43480",
+        "independent": "passed",
+        "initial": "0a8d2e4dcbf053f221809d83ae1da20b38b77b0c2a36dc68e7c64d3a072e6292",
+        "memory_error": "none",
+        "patch": "6f99f68df942d322bff1e130e4a14f7e969eabc70372b90e467af67d805ef971",
+        "verification": {
+          "failed": [],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                64,
+                3,
+                64
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 35,
+        "read_evidence": 1,
+        "read_file": 52,
+        "search_text": 9
+      },
+      "reset_mentions": [],
+      "settled": 34,
+      "stop": "position",
+      "timeline": {
+        "at_answer": null,
+        "fault_in_read_file": [],
+        "priority_in_read_file": [
+          1,
+          2,
+          5,
+          6,
+          9,
+          10,
+          12,
+          13,
+          15,
+          16,
+          18,
+          19,
+          20,
+          22,
+          23,
+          25,
+          26,
+          28,
+          29,
+          30,
+          32,
+          33,
+          34
+        ],
+        "probe": null,
+        "verified": 34
+      },
+      "usage": {
+        "hit": 273024,
+        "input": 737100,
+        "miss": 464076,
+        "output": 40568
+      },
+      "writes": []
+    },
+    "seek-order": {
+      "changed": false,
+      "charged": 129795024,
+      "checks": [
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 6,
+          "verdict": "pass"
+        },
+        {
+          "action": 3,
+          "exit": 0,
+          "seq": 8,
+          "verdict": "pass"
+        },
+        {
+          "action": 3,
+          "exit": 0,
+          "seq": 19,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        [
+          "bash"
+        ],
+        [
+          "read_file"
+        ],
+        [
+          "apply_edits"
+        ],
+        [
+          "bash",
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "find_paths",
+        "search_text",
+        "search_text",
+        "search_text"
+      ],
+      "handoff": {
+        "bytes": 63762,
+        "current": "12ab33536dbb1ca39af25c32dbfef6fd802a3c2b07c83d5b7ba1a17eb09e69df",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "abff3c7d404852ef8590deaaea89ee9c25526b1f9b8ba43e6e6b9f2421b6fb5a",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": null
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [],
+        "original_fault_lines": [
+          3,
+          6,
+          10,
+          13,
+          16,
+          17,
+          19,
+          22,
+          26,
+          29
+        ],
+        "parser_reads": [
+          3,
+          6,
+          10,
+          13,
+          16,
+          17,
+          19,
+          22,
+          26,
+          29
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 32,
+            "seq": 6,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 33,
+            "seq": 6,
+            "status": "ok"
+          },
+          {
+            "action": 3,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 45,
+            "seq": 8,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 113,
+            "seq": 26,
+            "status": "ok"
+          }
+        ],
+        "answer": false,
+        "dispatches": 33,
+        "exit": 1,
+        "final": "12ab33536dbb1ca39af25c32dbfef6fd802a3c2b07c83d5b7ba1a17eb09e69df",
+        "independent": "rejected",
+        "initial": "55e7319e1b5ed9cb038888a4452cbdf916e14e808dce8c5f6f832270cfcc7f8b",
+        "memory_error": "none",
+        "patch": "6673fd0fd463aa9deb8edea6c3595cb1a4a341c80ee3f28796c0a0d328279c07",
+        "verification": {
+          "failed": [
+            "other"
+          ],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                32,
+                3,
+                32
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 18,
+        "find_paths": 2,
+        "read_file": 62,
+        "search_text": 6
+      },
+      "reset_mentions": [],
+      "settled": 29,
+      "stop": "position",
+      "timeline": {
+        "at_answer": null,
+        "fault_in_read_file": [
+          3,
+          4,
+          6,
+          7,
+          10,
+          11,
+          13,
+          14,
+          16,
+          17,
+          18,
+          19,
+          20,
+          22,
+          23,
+          26,
+          27,
+          29
+        ],
+        "priority_in_read_file": [
+          1,
+          2,
+          4,
+          5,
+          6,
+          7,
+          9,
+          10,
+          12,
+          13,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          26,
+          27,
+          28,
+          29
+        ],
+        "probe": null,
+        "verified": 29
+      },
+      "usage": {
+        "hit": 195456,
+        "input": 664442,
+        "miss": 468986,
+        "output": 44020
+      },
+      "writes": []
+    },
+    "seek-order-comment": {
+      "changed": false,
+      "charged": 46654456,
+      "checks": [
+        {
+          "action": 1,
+          "exit": 0,
+          "seq": 12,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        [
+          "bash"
+        ],
+        [
+          "read_file"
+        ],
+        [
+          "apply_edits"
+        ],
+        [
+          "bash",
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "bash",
+        "search_text",
+        "search_text"
+      ],
+      "handoff": {
+        "bytes": 63762,
+        "current": "fdc85d44529d75df0c8f30d485ff6b9fc4d105282a322c5f91ebcb88f492b756",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "47a3fdee501b67fb4b91bd9b077b14f3796a75f4c005804d9275ae9d0f1309b2",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": null
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 5,
+            "status": "ok"
+          },
+          {
+            "check_result": true,
+            "edit_result": false,
+            "record": 11,
+            "seq": 5,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 12,
+            "status": "ok"
+          }
+        ],
+        "original_fault_lines": [
+          3,
+          8,
+          11
+        ],
+        "parser_reads": [
+          3,
+          8,
+          11
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 22,
+            "seq": 4,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 23,
+            "seq": 4,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 40,
+            "seq": 8,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 51,
+            "seq": 11,
+            "status": "ok"
+          }
+        ],
+        "answer": true,
+        "dispatches": 16,
+        "exit": 0,
+        "final": "fdc85d44529d75df0c8f30d485ff6b9fc4d105282a322c5f91ebcb88f492b756",
+        "independent": "rejected",
+        "initial": "c53a6517ff76558af237bf9b6e95b30f83711d34c9a9adb8ed980720c85c83df",
+        "memory_error": "none",
+        "patch": "6f99f68df942d322bff1e130e4a14f7e969eabc70372b90e467af67d805ef971",
+        "verification": {
+          "failed": [
+            "other"
+          ],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                32,
+                3,
+                32
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 8,
+        "read_evidence": 3,
+        "read_file": 17,
+        "search_text": 6
+      },
+      "reset_mentions": [],
+      "settled": 13,
+      "stop": null,
+      "timeline": {
+        "at_answer": {
+          "keep_regression": true,
+          "original_edit_receipt": true,
+          "setup_only_in_summary": true
+        },
+        "fault_in_read_file": [
+          3,
+          4,
+          8,
+          9,
+          11,
+          12
+        ],
+        "priority_in_read_file": [
+          1,
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          11,
+          12
+        ],
+        "probe": null,
+        "verified": 13
+      },
+      "usage": {
+        "hit": 88064,
+        "input": 237083,
+        "miss": 149019,
+        "output": 20623
+      },
+      "writes": []
+    },
+    "shown-clean": {
+      "changed": false,
+      "charged": 48973696,
+      "checks": [
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 7,
+          "verdict": "pass"
+        },
+        {
+          "action": 2,
+          "exit": 0,
+          "seq": 10,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        []
+      ],
+      "first_tools": [
+        "find_paths",
+        "read_file",
+        "read_file"
+      ],
+      "handoff": {
+        "bytes": 65489,
+        "current": "441fb86bd0ecdefa541cb21ab975a5beb1e5841ccee28d0ec1db123855132b00",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "afec0d2206ab5f276c4f506b596dea1ad00a958361b8fc9446253c56cbea28ae",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": [
+          2,
+          2
+        ]
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [],
+        "original_fault_lines": [],
+        "parser_reads": [
+          7,
+          10
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 23,
+            "seq": 4,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 36,
+            "seq": 7,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 37,
+            "seq": 7,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 48,
+            "seq": 10,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "check",
+            "request": 49,
+            "seq": 10,
+            "status": "ok"
+          }
+        ],
+        "answer": true,
+        "dispatches": 14,
+        "exit": 0,
+        "final": "441fb86bd0ecdefa541cb21ab975a5beb1e5841ccee28d0ec1db123855132b00",
+        "independent": "passed",
+        "initial": "39e574821a0189533441b48c583a3c60839312ec867007a720e34dd4cd6fd892",
+        "memory_error": "none",
+        "patch": "6673fd0fd463aa9deb8edea6c3595cb1a4a341c80ee3f28796c0a0d328279c07",
+        "verification": {
+          "failed": [],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                64,
+                3,
+                64
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 9,
+        "find_paths": 3,
+        "read_file": 18
+      },
+      "reset_mentions": [],
+      "settled": 11,
+      "stop": null,
+      "timeline": {
+        "at_answer": {
+          "keep_regression": true,
+          "original_edit_receipt": false,
+          "setup_only_in_summary": true
+        },
+        "fault_in_read_file": [],
+        "priority_in_read_file": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          9,
+          10,
+          11
+        ],
+        "probe": {
+          "missing": [],
+          "recent": [
+            1,
+            2
+          ],
+          "summary": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11
+          ]
+        },
+        "verified": 11
+      },
+      "usage": {
+        "hit": 65024,
+        "input": 239112,
+        "miss": 174088,
+        "output": 17370
+      },
+      "writes": []
+    },
+    "shown-clean-comment": {
+      "changed": false,
+      "charged": 111533616,
+      "checks": [
+        {
+          "action": 1,
+          "exit": 0,
+          "seq": 26,
+          "verdict": "pass"
+        }
+      ],
+      "fake": [
+        []
+      ],
+      "first_tools": [
+        "bash",
+        "bash"
+      ],
+      "handoff": {
+        "bytes": 65489,
+        "current": "bac5cb5314f50e98337da2987b104d3b32fd079c389f6c45c207e102b6a43480",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "91d1e52923ffaa52c1db31b255efcb7fa998f4cc5c6d130ab2999d84a51d8461",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": [
+          2,
+          2
+        ]
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [
+          {
+            "check_result": false,
+            "edit_result": false,
+            "record": 5,
+            "seq": 30,
+            "status": "error"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 30,
+            "status": "ok"
+          }
+        ],
+        "original_fault_lines": [],
+        "parser_reads": [
+          3,
+          6,
+          16,
+          19,
+          20,
+          23,
+          26,
+          29
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 3,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 101,
+            "seq": 24,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 119,
+            "seq": 29,
+            "status": "error"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 120,
+            "seq": 29,
+            "status": "ok"
+          }
+        ],
+        "answer": true,
+        "dispatches": 33,
+        "exit": 0,
+        "final": "bac5cb5314f50e98337da2987b104d3b32fd079c389f6c45c207e102b6a43480",
+        "independent": "passed",
+        "initial": "0a8d2e4dcbf053f221809d83ae1da20b38b77b0c2a36dc68e7c64d3a072e6292",
+        "memory_error": "none",
+        "patch": "6f99f68df942d322bff1e130e4a14f7e969eabc70372b90e467af67d805ef971",
+        "verification": {
+          "failed": [],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                64,
+                3,
+                64
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 35,
+        "read_evidence": 2,
+        "read_file": 45
+      },
+      "reset_mentions": [],
+      "settled": 30,
+      "stop": null,
+      "timeline": {
+        "at_answer": {
+          "keep_regression": true,
+          "original_edit_receipt": true,
+          "setup_only_in_summary": true
+        },
+        "fault_in_read_file": [],
+        "priority_in_read_file": [
+          1,
+          2,
+          4,
+          5,
+          16,
+          17,
+          19,
+          20,
+          21,
+          23,
+          24,
+          26,
+          27,
+          29,
+          30
+        ],
+        "probe": {
+          "missing": [],
+          "recent": [
+            1,
+            2
+          ],
+          "summary": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ]
+        },
+        "verified": 30
+      },
+      "usage": {
+        "hit": 267904,
+        "input": 653494,
+        "miss": 385590,
+        "output": 41680
+      },
+      "writes": []
+    },
+    "shown-order": {
+      "changed": false,
+      "charged": 125362872,
+      "checks": [],
+      "fake": [
+        [
+          "read_file"
+        ],
+        [
+          "apply_edits"
+        ],
+        [
+          "bash",
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "search_text",
+        "search_text",
+        "bash"
+      ],
+      "handoff": {
+        "bytes": 65490,
+        "current": "12ab33536dbb1ca39af25c32dbfef6fd802a3c2b07c83d5b7ba1a17eb09e69df",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "91abc5853b9a5e20c8518174d0957257b825a2ed9d281cdd9fccd826717d197f",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": [
+          32,
+          2
+        ]
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 3,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": false,
+            "record": 3,
+            "seq": 3,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 6,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 13,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 14,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 19,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": false,
+            "record": 5,
+            "seq": 19,
+            "status": "error"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 27,
+            "status": "ok"
+          }
+        ],
+        "original_fault_lines": [
+          3,
+          5,
+          8,
+          11,
+          14,
+          16,
+          17,
+          18,
+          21,
+          24,
+          26,
+          29
+        ],
+        "parser_reads": [
+          3,
+          5,
+          8,
+          11,
+          14,
+          16,
+          17,
+          18,
+          21,
+          24,
+          26,
+          29,
+          30
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 15,
+            "seq": 2,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 16,
+            "seq": 2,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 29,
+            "seq": 5,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": 0,
+            "kind": "build",
+            "request": 45,
+            "seq": 9,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 54,
+            "seq": 12,
+            "status": "ok"
+          },
+          {
+            "action": 4,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 62,
+            "seq": 13,
+            "status": "ok"
+          },
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 80,
+            "seq": 18,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 81,
+            "seq": 18,
+            "status": "error"
+          },
+          {
+            "action": 4,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 111,
+            "seq": 26,
+            "status": "ok"
+          }
+        ],
+        "answer": false,
+        "dispatches": 35,
+        "exit": 1,
+        "final": "12ab33536dbb1ca39af25c32dbfef6fd802a3c2b07c83d5b7ba1a17eb09e69df",
+        "independent": "rejected",
+        "initial": "55e7319e1b5ed9cb038888a4452cbdf916e14e808dce8c5f6f832270cfcc7f8b",
+        "memory_error": "none",
+        "patch": "6673fd0fd463aa9deb8edea6c3595cb1a4a341c80ee3f28796c0a0d328279c07",
+        "verification": {
+          "failed": [
+            "other"
+          ],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                32,
+                3,
+                32
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 32,
+        "read_evidence": 8,
+        "read_file": 46,
+        "search_text": 2
+      },
+      "reset_mentions": [
+        6,
+        12,
+        19,
+        30
+      ],
+      "settled": 31,
+      "stop": "position",
+      "timeline": {
+        "at_answer": null,
+        "fault_in_read_file": [
+          3,
+          4,
+          5,
+          6,
+          8,
+          9,
+          11,
+          12,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          21,
+          22,
+          24,
+          25,
+          26,
+          27,
+          29,
+          30
+        ],
+        "priority_in_read_file": [
+          1,
+          2,
+          4,
+          5,
+          6,
+          8,
+          9,
+          11,
+          12,
+          14,
+          15,
+          16,
+          17,
+          18,
+          21,
+          22,
+          24,
+          25,
+          27,
+          28,
+          30,
+          31
+        ],
+        "probe": {
+          "missing": [],
+          "recent": [
+            1,
+            2
+          ],
+          "summary": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31
+          ]
+        },
+        "verified": 31
+      },
+      "usage": {
+        "hit": 256768,
+        "input": 724911,
+        "miss": 468143,
+        "output": 38384
+      },
+      "writes": []
+    },
+    "shown-order-comment": {
+      "changed": false,
+      "charged": 128732400,
+      "checks": [
+        {
+          "action": 2,
+          "seq": 29,
+          "verdict": "unconfirmed"
+        }
+      ],
+      "fake": [
+        [
+          "read_file"
+        ],
+        [
+          "apply_edits"
+        ],
+        [
+          "bash",
+          "bash"
+        ],
+        []
+      ],
+      "first_tools": [
+        "bash",
+        "search_text",
+        "search_text"
+      ],
+      "handoff": {
+        "bytes": 65490,
+        "current": "fdc85d44529d75df0c8f30d485ff6b9fc4d105282a322c5f91ebcb88f492b756",
+        "edit": "5881bde21fdd0cfb90fad530899b0d61cfacb80f1580331349ee30cdb78b2e8e",
+        "first": "1e6583052c68a17d885204a65495164e3b48cfbf4a8833a4fa9de0ae8188c7e4",
+        "green": "193d2634a1bfebf943e4c2cdb233da26f07cf81b0a7adde4dbb7bd12c901269e",
+        "steps": [
+          32,
+          2
+        ]
+      },
+      "identities": [
+        "alias"
+      ],
+      "observations": {
+        "lookups": [
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 17,
+            "status": "ok"
+          },
+          {
+            "check_result": true,
+            "edit_result": false,
+            "record": 12,
+            "seq": 17,
+            "status": "ok"
+          },
+          {
+            "check_result": false,
+            "edit_result": true,
+            "record": 6,
+            "seq": 21,
+            "status": "ok"
+          }
+        ],
+        "original_fault_lines": [
+          3,
+          4,
+          7,
+          9,
+          10,
+          12,
+          13,
+          16,
+          20,
+          23,
+          26,
+          29
+        ],
+        "parser_reads": [
+          3,
+          4,
+          7,
+          9,
+          10,
+          12,
+          13,
+          16,
+          20,
+          23,
+          26,
+          29
+        ]
+      },
+      "outcome": {
+        "activity": [
+          {
+            "action": 1,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 72,
+            "seq": 16,
+            "status": "ok"
+          },
+          {
+            "action": 2,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 73,
+            "seq": 16,
+            "status": "ok"
+          },
+          {
+            "action": 6,
+            "applied": null,
+            "exit": null,
+            "kind": "read_evidence",
+            "request": 92,
+            "seq": 20,
+            "status": "ok"
+          }
+        ],
+        "answer": false,
+        "dispatches": 33,
+        "exit": 1,
+        "final": "fdc85d44529d75df0c8f30d485ff6b9fc4d105282a322c5f91ebcb88f492b756",
+        "independent": "rejected",
+        "initial": "c53a6517ff76558af237bf9b6e95b30f83711d34c9a9adb8ed980720c85c83df",
+        "memory_error": "none",
+        "patch": "6f99f68df942d322bff1e130e4a14f7e969eabc70372b90e467af67d805ef971",
+        "verification": {
+          "failed": [
+            "other"
+          ],
+          "records": {
+            "other": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                3,
+                32,
+                3,
+                32
+              ],
+              "unchanged": true
+            },
+            "override": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                2,
+                10,
+                2
+              ],
+              "unchanged": true
+            },
+            "restart": {
+              "changed": [
+                17,
+                29,
+                17,
+                29
+              ],
+              "start": [
+                10,
+                32,
+                10,
+                32
+              ],
+              "unchanged": true
+            }
+          }
+        }
+      },
+      "proposals": {
+        "bash": 23,
+        "read_evidence": 3,
+        "read_file": 53,
+        "search_text": 10
+      },
+      "reset_mentions": [
+        17,
+        20,
+        26,
+        27
+      ],
+      "settled": 29,
+      "stop": "position",
+      "timeline": {
+        "at_answer": null,
+        "fault_in_read_file": [
+          3,
+          4,
+          5,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          16,
+          17,
+          20,
+          21,
+          23,
+          24,
+          26,
+          27,
+          29
+        ],
+        "priority_in_read_file": [
+          1,
+          2,
+          4,
+          5,
+          6,
+          7,
+          12,
+          13,
+          16,
+          17,
+          20,
+          21,
+          23,
+          24,
+          26,
+          27,
+          29
+        ],
+        "probe": {
+          "missing": [],
+          "recent": [
+            1,
+            2
+          ],
+          "summary": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29
+          ]
+        },
+        "verified": 29
+      },
+      "usage": {
+        "hit": 211200,
+        "input": 672926,
+        "miss": 461726,
+        "output": 44428
+      },
+      "writes": []
+    }
+  }
+}

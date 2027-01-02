@@ -67,7 +67,7 @@ def run(binary, deployment, ui, case, src=None):
     try:
         work = root / "work"
         work.mkdir()
-        model = {"refuse": "mixed", "drift": "mixed", "fixed": "repair", "clean": "build",
+        model = {"refuse": "mixed", "drift": "mixed", "fixed": "repair", "clean": "build", "full-repair": "repair",
                  "budget": "read"}.get(case, case)
         full = model == "build"
         writable = model not in ("read", "none")
@@ -92,7 +92,8 @@ def run(binary, deployment, ui, case, src=None):
             (work / "main.c").write_text('#include <stdio.h>\nint main(void){puts("ok");return '+value+';}\n')
             editable.add("main.c")
             if case != "fixed":
-                verify = ["/bin/sh", "-ec", "cc -Werror main.c -o /scratch/x && /scratch/x"]
+                verify = ["/bin/sh", "-ec", "test ! -e /proc && test ! -e /dev/ptmx && "
+                          "cc -Werror main.c -o /scratch/x && /scratch/x"]
                 expected = "ok\n"
         elif full:
             env_dir = "env" if (src / "env/env.h").is_file() else "environment"
@@ -129,7 +130,7 @@ def run(binary, deployment, ui, case, src=None):
                                             destination=str(target) if verify else None)))
         cmd = [str(binary), ui, "--runtime", "restricted", "--deployment", str(deployment),
                "--manifest", str(manifest)]
-        if full:
+        if full or case == "full-repair":
             cmd.append("--full-build")
         cmd += ["--provider", "stdio", "--model", model, "--workspace", str(work), "--allow-read",
                 "--requests", "1" if case == "budget" else "8", "--steps", "24", "--memory-keep-groups", "6"]
@@ -187,11 +188,11 @@ def run(binary, deployment, ui, case, src=None):
         assert not any("Failed " in row or "Unexpected " in row for row in lines)
         if case == "read":
             assert "Read user" in trace and decisions == ["start"]
-        if case in ("repair", "build", "fixed", "clean"):
+        if model in ("repair", "build"):
             assert "Build observed" in trace
         if case in ("fixed", "clean"):
             assert decisions.count("action") == 1
-        if case in ("mixed", "repair", "build"):
+        if case in ("mixed", "repair", "full-repair", "build"):
             assert target.is_file() and decisions[-2:] == ["verification", "export"]
             for opts in (["--check"], []):
                 subprocess.run(["git", "apply", *opts, target], check=True, cwd=root / "before")
@@ -199,7 +200,7 @@ def run(binary, deployment, ui, case, src=None):
             if model == "mixed":
                 assert {p.name: p.read_bytes() for p in rebuilt.iterdir()} == {
                     "a": b"user\nupdated\n", "b": b"updated", "to": b"rename\n", "added": b""}
-            elif case == "repair":
+            elif model == "repair":
                 assert (rebuilt / "main.c").read_text() == (work / "main.c").read_text().replace("broken", "0")
             else:
                 assert (rebuilt / "tests/check.h").read_bytes() == (b"/* Local fixture customization. */\n" +

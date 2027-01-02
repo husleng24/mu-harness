@@ -5,12 +5,13 @@
 #include "mu_workspace_id.h"
 
 /** @file mu_store.h
- * @brief Opt-in Linux SQLite journal for one local, text-only task lineage.
+ * @brief Opt-in SQLite journal for one local, text-only task lineage.
  * Single owner, serialized calls, no concurrent or reentrant use. Payloads are
  * NUL-free UTF-8. No credentials or private protocol state belong in this API.
  * Every operation returns zero on success, nonzero on failure. An I/O error
  * never proves absence of effects; stop, close and inspect rather than retry.
  */
+#define MU_STORE_TEXT_LIMIT 262144u /**< Maximum bytes in a journal text payload, including a complete USER. */
 typedef struct mu_store mu_store_t; /**< Opaque owner, including the nonblocking directory lock. */
 
 /** @brief Lock and validate a private directory and its versioned database.
@@ -51,7 +52,8 @@ int mu_store_open_checked(const char *directory, const char *workspace, const mu
  * @param[in] read_only_tool Trusted registered read-only name, or NULL. All other
  * actions are treated as potentially mutating and blocked on unresolved effects.
  * @param[out] journal Main Host journal; writes end at finish. Its read callback
- * remains usable until close. After a failed write, published records are
+ * remains usable until close or an explicit disposable continuation, which
+ * invalidates the previous journal. After a failed write, published records are
  * readable only for diagnosis after finish and only if an unresolved effect
  * blocked the attempt and its transaction rolled back. Keep read enabled
  * for hot reclamation or set it to NULL before starting to retain all records.
@@ -82,7 +84,8 @@ int mu_store_start_classified(mu_store_t *store, size_t parent, const char *goal
 /** @brief Publish a terminal diagnostic after all Hosts have stopped.
  * @param[in,out] store Active run owner. Ends journal writes even on failure.
  * @param[in] result Outcome borrowed for this call; not proof of task success.
- * @return Nonzero if not durably recorded. Close the owner in either case.
+ * @return Nonzero if not durably recorded. Close the owner in either case,
+ * except for an explicitly continued disposable owner after a successful write.
  */
 int mu_store_finish(mu_store_t *store, const mu_session_result_t *result);
 

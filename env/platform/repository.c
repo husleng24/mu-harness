@@ -5,8 +5,10 @@
 #include <unistd.h>
 
 static const char unavailable[] = "Restricted repository runtime unavailable; no unrestricted fallback";
+typedef enum { SMALL, FULL_BUILD, DEVELOPMENT } runtime_profile_t;
 #ifdef __linux__
 #include "platform/clock.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -20,7 +22,8 @@ static const char unavailable[] = "Restricted repository runtime unavailable; no
 struct mu_runtime {
     char workspace[MU_WORKSPACE_PATH_CAP], scratch[MU_WORKSPACE_PATH_CAP];
     mu_workspace_id_t root, temp;
-    int group, readonly, pending, build;
+    int group, readonly, pending;
+    runtime_profile_t profile;
 };
 
 static int same(const mu_workspace_id_t *a, const mu_workspace_id_t *b)
@@ -78,14 +81,14 @@ static int admitted(mu_runtime_t *r)
            !(st.st_mode & 06022) && !access("/usr/bin/bwrap", X_OK) && !fstatfs(r->group, &fs) &&
            fs.f_type == CGROUP2_SUPER_MAGIC && setting(r->group, "cgroup.type", "domain\n") &&
            setting(r->group, "cgroup.stat", "nr_descendants 0\n") && setting(r->group, "cgroup.freeze", "0\n") &&
-           setting(r->group, "memory.max", r->build ? "805306368\n" : "268435456\n") && setting(r->group, "memory.swap.max", "0\n") &&
-           setting(r->group, "cpu.max", r->build ? "400000 100000\n" : "100000 100000\n") && setting(r->group, "pids.max", "64\n") &&
+           setting(r->group, "memory.max", mu_runtime_build(r) ? "805306368\n" : "268435456\n") && setting(r->group, "memory.swap.max", "0\n") &&
+           setting(r->group, "cpu.max", mu_runtime_build(r) ? "400000 100000\n" : "100000 100000\n") && setting(r->group, "pids.max", "64\n") &&
            !faccessat(r->group, "cgroup.procs", W_OK, 0) && !faccessat(r->group, "cgroup.kill", W_OK, 0) &&
            empty(r->group);
 }
 
 static mu_runtime_t *admit(const char *root, const char *scratch, const char *group, int readonly,
-                              int build, const char **error)
+                           runtime_profile_t profile, const char **error)
 {
     mu_runtime_t *r;
     const char *a, *b;
@@ -95,9 +98,10 @@ static mu_runtime_t *admit(const char *root, const char *scratch, const char *gr
         return NULL;
     r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->build = build;
+    r->profile = profile;
     r->group = mu_workspace_root(group, NULL, NULL);
-    if (r->group < 0 || !admitted(r) || !bounded(root, &r->root, 1, r->build) || !bounded(scratch, &r->temp, 1, r->build) ||
+    if (r->group < 0 || !admitted(r) || !bounded(root, &r->root, 1, mu_runtime_build(r)) ||
+        !bounded(scratch, &r->temp, 1, mu_runtime_build(r)) ||
         r->root.device != r->temp.device || same(&r->root, &r->temp)) {
         if (r->group >= 0 && close(r->group)) *error = "Repository admission cleanup failed";
         free(r);
@@ -136,6 +140,67 @@ int mu_runtime_external(const mu_runtime_t *r, const char *directory)
     return 1;
 }
 
+static int reusable(mu_runtime_t *r)
+{
+    return admitted(r) && bounded(r->workspace, &r->root, 0, mu_runtime_build(r)) &&
+           bounded(r->scratch, &r->temp, 0, mu_runtime_build(r));
+}
+
+/* The tree is private and quiescent. Reopening the parent after draining
+ * a child lets rmdir remove it on the next scan, without a path buffer,
+ * recursion or a descriptor per level. Only descend into real directories. */
+static int drain_scratch(int fd, uintmax_t device, const mu_cancel_t *cancel)
+{
+    size_t depth = 0;
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    for (;;) {
+        DIR *dir = fdopendir(fd);
+        int next = -1;
+        if (!dir) {
+            (void)close(fd);
+            return 1;
+        }
+        while (!cancel->requested || !cancel->requested(cancel->context)) {
+            struct dirent *entry;
+            struct stat st;
+            errno = 0;
+            entry = readdir(dir);
+            if (!entry) {
+                if (errno) break;
+                if (!depth) return closedir(dir);
+                next = openat(fd, "..", flags);
+                --depth;
+                break;
+            }
+            if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+            if (!unlinkat(fd, entry->d_name, 0)) continue;
+            if (errno != EISDIR) break;
+            if (!unlinkat(fd, entry->d_name, AT_REMOVEDIR)) continue;
+            if (errno != ENOTEMPTY || fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+                !S_ISDIR(st.st_mode) || st.st_dev != device || st.st_uid != geteuid()) break;
+            if ((st.st_mode & 0700) != 0700 &&
+                fchmodat(fd, entry->d_name, 0700, AT_SYMLINK_NOFOLLOW)) break;
+            next = openat(fd, entry->d_name, flags);
+            ++depth;
+            break;
+        }
+        if (closedir(dir) || next < 0) {
+            if (next >= 0) (void)close(next);
+            return 1;
+        }
+        fd = next;
+    }
+}
+
+int mu_runtime_discard_scratch(mu_runtime_t *r, const mu_cancel_t *cancel)
+{
+    int fd;
+    if (!r || r->readonly || !cancel || !reusable(r)) return 1;
+    fd = mu_workspace_root(r->scratch, &r->temp, NULL);
+    return fd < 0 || drain_scratch(fd, r->temp.device, cancel) ||
+           !mu_workspace_exact(r->scratch, &r->temp, NULL, 0);
+}
+
 const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
 {
     /* Start with a new root. Only these mounts exist. In particular no
@@ -147,24 +212,31 @@ const char *mu_runtime_prepare(mu_runtime_t *r, mu_command_t *c)
         "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LC_ALL", "C", "--setenv", "TMPDIR", "/scratch",
         "--ro-bind", USR_ROOT, "/runtime", "--symlink", "runtime", USR_ROOT,
         "--ro-bind", LIB_ROOT, LIB_ROOT, "--ro-bind", BIN_ROOT, BIN_ROOT,
-        "--dev-bind", "/dev/null", "/dev/null",
         r->readonly ? "--ro-bind" : "--bind", r->workspace, "/workspace",
         "--bind", r->scratch, "/scratch", "--chdir", "/workspace"
     };
+    /* A new procfs sees this command's PID namespace. Bubblewrap's --dev
+     * creates private devpts. Never bind an existing /proc or /dev tree. */
+    char *minimal[] = {"--dev-bind", "/dev/null", "/dev/null"};
+    char *development[] = {"--proc", "/proc", "--remount-ro", "/proc",
+                           "--dev", "/dev", "--remount-ro", "/dev"};
+    char **devices = r->profile == DEVELOPMENT ? development : minimal;
+    size_t device_bytes = r->profile == DEVELOPMENT ? sizeof(development) : sizeof(minimal);
     /* The default temporary root used by the product's test programs
      * maps to this lease's scratch, never the guest's global /tmp. */
     char *temp[] = {"--bind", r->scratch, "/tmp"};
     char *source[] = {"--ro-bind-data", "4", "/evidence"};
     char *end[] = {"--remount-ro", "/", "--"};
     size_t n = sizeof(prefix) / sizeof(*prefix), len = c->evidence ? sizeof(source) / sizeof(*source) : 0;
-    size_t extra = r->build ? sizeof(temp) / sizeof(*temp) : 0;
-    size_t shift = n + extra + len + sizeof(end) / sizeof(*end), count = 0;
+    size_t extra = mu_runtime_build(r) ? sizeof(temp) / sizeof(*temp) : 0;
+    size_t shift = n + device_bytes / sizeof(*devices) + extra + len + sizeof(end) / sizeof(*end), count = 0;
     while (c->argv[count]) ++count;
-    if (shift + count + 1 > sizeof(c->argv) / sizeof(*c->argv) || !admitted(r) ||
-        !bounded(r->workspace, &r->root, 0, r->build) || !bounded(r->scratch, &r->temp, 0, r->build))
+    if (shift + count + 1 > sizeof(c->argv) / sizeof(*c->argv) || !reusable(r))
         return unavailable;
     memmove(c->argv + shift, c->argv, (count + 1) * sizeof(*c->argv));
     memcpy(c->argv, prefix, sizeof(prefix));
+    memcpy(c->argv + n, devices, device_bytes);
+    n += device_bytes / sizeof(*devices);
     if (extra) {
         memcpy(c->argv + n, temp, sizeof(temp));
         n += extra;
@@ -209,7 +281,9 @@ int mu_runtime_settle(mu_env_t *env)
      * retain responsibility for another group check during owner close. */
     if (env->process.pid >= 0) return 1;
     r->pending = 0;
-    return 0;
+    /* Candidate code can change the permissions of a writable mount root.
+     * An empty group alone cannot establish a usable workspace. */
+    return !reusable(r);
 }
 
 int mu_runtime_close(mu_runtime_t *r)
@@ -225,13 +299,13 @@ int mu_runtime_close(mu_runtime_t *r)
 }
 #else
 static mu_runtime_t *admit(const char *root, const char *scratch, const char *group, int readonly,
-                              int build, const char **error)
+                           runtime_profile_t profile, const char **error)
 {
     (void)root;
     (void)scratch;
     (void)group;
     (void)readonly;
-    (void)build;
+    (void)profile;
     *error = unavailable;
     return NULL;
 }
@@ -264,6 +338,13 @@ int mu_runtime_settle(mu_env_t *env)
     return env->runtime != NULL;
 }
 
+int mu_runtime_discard_scratch(mu_runtime_t *r, const mu_cancel_t *cancel)
+{
+    (void)r;
+    (void)cancel;
+    return 1;
+}
+
 int mu_runtime_close(mu_runtime_t *r)
 {
     return r != NULL;
@@ -273,19 +354,25 @@ int mu_runtime_close(mu_runtime_t *r)
 mu_runtime_t *mu_runtime_open(const char *root, const char *scratch, const char *group, int readonly,
     const char **error)
 {
-    return admit(root, scratch, group, readonly, 0, error);
+    return admit(root, scratch, group, readonly, SMALL, error);
 }
 
 mu_runtime_t *mu_runtime_open_build(const char *root, const char *scratch, const char *group, int readonly,
     const char **error)
 {
-    return admit(root, scratch, group, readonly, 1, error);
+    return admit(root, scratch, group, readonly, FULL_BUILD, error);
+}
+
+mu_runtime_t *mu_runtime_open_development(const char *root, const char *scratch, const char *group, int readonly,
+    const char **error)
+{
+    return admit(root, scratch, group, readonly, DEVELOPMENT, error);
 }
 
 int mu_runtime_build(const mu_runtime_t *runtime)
 {
 #ifdef __linux__
-    return runtime && runtime->build;
+    return runtime && runtime->profile != SMALL;
 #else
     (void)runtime;
     return 0;

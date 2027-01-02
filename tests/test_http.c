@@ -195,7 +195,7 @@ static void key_services(void)
     };
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         struct service_case *c = &cases[i];
-        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 0, NULL, NULL, NULL};
+        mu_provider_options_t options = {c->name, "test-model", "policy", 1, 0, NULL, NULL, NULL, 0};
         mu_model_adapter_t adapter = {0}; mu_provider_t *owner; const char *error;
         size = 99; status = 99; reset();
         CHECK(c->post(c->transport, "{}", &cancel, response, sizeof(response), &size, &status) == MU_HTTP_OK);
@@ -248,7 +248,7 @@ static void key_services(void)
 #endif
 static void assembly(void)
 {
-    mu_provider_options_t options = {"unknown", "test-model", "policy", 1, 0, NULL, NULL, NULL};
+    mu_provider_options_t options = {"unknown", "test-model", "policy", 1, 0, NULL, NULL, NULL, 0};
     mu_model_adapter_t adapter = {0};
     mu_provider_t *provider;
     const char *error;
@@ -283,7 +283,7 @@ static void deepseek_controls(void)
 {
     const char *others[] = {"codex", "anthropic", "kimi", "glm", "doubao", "gemini", "unknown"};
     const char *bad[] = {"", "MAX", "xhigh", "medium", "max ", "arbitrary", "bad\nvalue"};
-    mu_provider_options_t options = {"deepseek", "test-model", "policy", 1, 321, "max", NULL, NULL};
+    mu_provider_options_t options = {"deepseek", "test-model", "policy", 1, 321, "max", NULL, NULL, 0};
     mu_model_adapter_t adapter = {0}; const char *error; size_t i;
     reset(); CHECK(unsetenv("MU_DEEPSEEK_API_KEY") == 0);
     for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) {

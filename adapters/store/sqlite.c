@@ -15,7 +15,6 @@
 #include <zlib.h>
 
 #define PAGE_LIMIT 4096
-#define TEXT_LIMIT 262144u
 #define PAGE_BYTES 4096u
 
 /* One database is one linear conversation. Text stays addressable by
@@ -69,7 +68,7 @@ static int valid_text(const char *p, size_t size)
 {
     yyjson_mut_val value = {0};
     char *encoded;
-    if (!p || size > TEXT_LIMIT || memchr(p, 0, size) || !yyjson_mut_set_strn(&value, p, size)) return 0;
+    if (!p || size > MU_STORE_TEXT_LIMIT || memchr(p, 0, size) || !yyjson_mut_set_strn(&value, p, size)) return 0;
     encoded = yyjson_mut_val_write(&value, 0, NULL);
     if (!encoded) return 0;
     free(encoded);
@@ -106,7 +105,7 @@ static void task_text(sqlite3_context *ctx, const char *body, size_t size)
 {
     mu_json_t json = {0};
     const char *task = NULL;
-    if (mu_json_read(&json, body, size, TEXT_LIMIT)) {
+    if (mu_json_read(&json, body, size, MU_STORE_TEXT_LIMIT)) {
         yyjson_val *root = yyjson_doc_get_root(json.doc);
         if (mu_json_object(root)) task = mu_json_string(yyjson_obj_get(root, "task"));
     }
@@ -131,10 +130,10 @@ static void user_text(sqlite3_context *ctx, int argc, sqlite3_value **argv)
     } else if (s->pack_users && sqlite3_value_type(value) == SQLITE_BLOB) {
         const unsigned char *data = sqlite3_value_blob(value);
         uLong bytes = (uLong)sqlite3_value_bytes(value), consumed = bytes;
-        uLongf length = TEXT_LIMIT;
-        decoded = malloc(TEXT_LIMIT);
+        uLongf length = MU_STORE_TEXT_LIMIT;
+        decoded = malloc(MU_STORE_TEXT_LIMIT);
         if (!decoded) { sqlite3_result_error_nomem(ctx); return; }
-        if (data && bytes < TEXT_LIMIT && uncompress2((Bytef *)decoded, &length, data, &consumed) == Z_OK &&
+        if (data && bytes < MU_STORE_TEXT_LIMIT && uncompress2((Bytef *)decoded, &length, data, &consumed) == Z_OK &&
             consumed == bytes && length > bytes && length >= PAGE_BYTES) {
             body = decoded;
             size = length;
@@ -372,7 +371,7 @@ int mu_store_fund(mu_store_t *s, size_t parent, size_t extra, mu_receipt_t *r)
 static int reserve_pages(mu_store_t *s, size_t records, size_t bytes)
 {
     sqlite3_int64 pages;
-    if (bytes > TEXT_LIMIT || !scalar(s,
+    if (bytes > MU_STORE_TEXT_LIMIT || !scalar(s,
         "SELECT page_count-freelist_count FROM pragma_page_count,pragma_freelist_count", &pages) ||
         pages < 0 || (uint64_t)pages > s->pages) return 0;
     if (records > s->pages / 4 || (size_t)pages + 16 + records * 4 + bytes / 2048 > s->pages) {
@@ -647,14 +646,29 @@ static int read_records(void *context, size_t first, size_t count, mu_record_t *
     return sqlite3_finalize(q) != SQLITE_OK || !ok;
 }
 
-int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *read_only_tool,
-                   mu_host_journal_t *journal, size_t *run)
+/* The disposable database is always fresh. A copy of its first journal
+ * must never address the next Run, where request and record IDs restart. */
+static int first_write(void *context, const mu_journal_entry_t *e)
+{
+    mu_store_t *s = context;
+    return s->run != 1 || write_entry(s, e);
+}
+
+static int first_read(void *context, size_t first, size_t count, mu_record_t *records,
+                      unsigned char *bytes, size_t capacity)
+{
+    mu_store_t *s = context;
+    return s->run != 1 || read_records(s, first, count, records, bytes, capacity);
+}
+
+static int start_run(mu_store_t *s, size_t parent, const char *goal, const char *read_only_tool,
+                     mu_host_journal_t *journal, size_t *run)
 {
     sqlite3_stmt *q;
     sqlite3_int64 id;
     int ok;
-    if (!s || !*s->scope || s->failed || s->run || s->recalling || !goal || !journal || !run ||
-        (read_only_tool && (!*read_only_tool || strlen(read_only_tool) > TEXT_LIMIT)) ||
+    if (!*s->scope || s->failed || s->recalling || !goal || !journal || !run ||
+        (read_only_tool && (!*read_only_tool || strlen(read_only_tool) > MU_STORE_TEXT_LIMIT)) ||
         !execute(s, "BEGIN IMMEDIATE")) return 1;
     if (s->receipt) mu_receipt_reset_attempt(s->receipt);
     if (read_only_tool) s->read_only = strdup(read_only_tool);
@@ -665,9 +679,42 @@ int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *r
     if (!mu_db_commit(s, ok && id > 0 && (uint64_t)id <= SIZE_MAX && mu_db_receipt_write(s, 1, NULL))) return 1;
     s->active = 1;
     s->task = 1;
+    s->generation = s->eligible_request = 0;
+    s->eligible = MU_RECEIPT_EFFECT;
+    s->observed_failure = NULL;
     *run = s->run = (size_t)id;
-    *journal = (mu_host_journal_t){s, 0, write_entry, read_records};
+    *journal = s->disposable && !parent ? (mu_host_journal_t){s, 0, first_write, first_read} :
+                                         (mu_host_journal_t){s, 0, write_entry, read_records};
     return 0;
+}
+
+int mu_store_start(mu_store_t *s, size_t parent, const char *goal, const char *read_only_tool,
+                   mu_host_journal_t *journal, size_t *run)
+{
+    return !s || s->run || start_run(s, parent, goal, read_only_tool, journal, run);
+}
+
+int mu_store_continue_disposable(mu_store_t *s, size_t parent, const char *goal,
+                                 mu_host_journal_t *journal, size_t *run)
+{
+    mu_receipt_t *r;
+    mu_store_pending_t pending;
+    sqlite3_stmt *q;
+    int ok;
+    if (!s || !s->disposable || s->failed || s->active || parent != 1 || s->run != parent ||
+        !s->classify || !(r = s->receipt) || !r->native || !r->known || r->live || r->uncertain ||
+        r->budget.held || !mu_budget_left(r->budget) || mu_store_pending(s, &pending) || pending.run) return 1;
+    /* The directory lock is held from creation. Check the actual terminal
+     * publication and the saved allowance before reusing the borrowed receipt. */
+    q = prepare(s, "SELECT 1 FROM runs r JOIN task_state t ON t.task=r.id WHERE r.id=1 AND r.parent=0 "
+        "AND r.finish=? AND r.host_error=0 AND r.session_error=0 AND t.live=0 AND t.uncertain=0 "
+        "AND t.held=0 AND t.granted=? AND t.charged=? AND t.http=? AND "
+        "(SELECT decision FROM records WHERE run=r.id AND stream=0 AND published=1 ORDER BY idx DESC LIMIT 1)=?");
+    ok = q && number(q, 1, MU_MODEL_FAILURE) && number(q, 2, r->budget.granted) &&
+        number(q, 3, r->budget.charged) && number(q, 4, r->budget.http) && number(q, 5, MU_DECISION_FAILURE) &&
+        sqlite3_step(q) == SQLITE_ROW && sqlite3_step(q) == SQLITE_DONE;
+    if (sqlite3_finalize(q) != SQLITE_OK || !ok) return 1;
+    return start_run(s, parent, goal, NULL, journal, run);
 }
 
 int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
@@ -677,10 +724,10 @@ int mu_store_start_classified(mu_store_t *s, size_t parent, const char *goal,
 }
 
 int mu_store_start_task(mu_store_t *s, size_t parent, const char *goal,
-    int (*is_reader)(mu_bytes_t), mu_store_effect_t (*classify)(mu_bytes_t),
+    int (*is_reader)(mu_bytes_t), mu_receipt_effect_t (*classify)(mu_bytes_t),
     mu_host_journal_t *journal, size_t *run)
 {
-    if (classify && (!s || !s->receipt || s->multi || s->disposable)) return 1;
+    if (classify && (!s || !s->receipt || s->multi || (s->disposable && !s->receipt->native))) return 1;
     if (mu_store_start(s, parent, goal, NULL, journal, run)) return 1;
     s->is_reader = is_reader;
     s->classify = classify;
@@ -738,6 +785,17 @@ static int rows(reader_t *reader, const char *sql)
         ok = line && strlen(line) == (size_t)sqlite3_column_bytes(q, 0) && !reader->emit(reader->context, line);
     }
     return sqlite3_finalize(q) == SQLITE_OK && ok && rc == SQLITE_DONE && (!reader->record || found);
+}
+
+int mu_store_changes(void *source, int (*emit)(void *, const char *), void *context)
+{
+    mu_store_t *s = source;
+    reader_t r = {s, 0, 0, emit, context};
+    if (!s || !*s->scope || s->active || s->failed || !emit) return 1;
+    return !rows(&r, RECORDS "WHERE stream=0 AND kind='observation' AND published=1 AND status IN ('ok','error') "
+        "AND EXISTS(SELECT 1 FROM records p WHERE p.run=records.run AND p.stream=0 AND p.request=records.model "
+        "AND p.action=records.action AND p.kind='proposal' AND p.published=1 AND p.name IN ('apply_edits','write_file')) "
+        "ORDER BY run,idx");
 }
 
 int mu_store_visit(mu_store_t *s, mu_store_view_t view, size_t run, size_t record,

@@ -1,4 +1,4 @@
-#include "mu_host.h"
+#include "boundary.h"
 #include "mu_memory.h"
 
 #include <string.h>
@@ -405,6 +405,35 @@ static int accept_steering(host_state_t *host)
     return publish_delta(host) && !cancelled(&config->cancel);
 }
 
+/* The same selected view, tool prefix and archive offsets are used by
+ * preflight and prepare. Only prepare may reserve a dispatch or stage I/O. */
+static int model_input(const host_state_t *host, const mu_host_context_t *selection,
+                       mu_context_t *context, mu_model_input_t *input, size_t *visible)
+{
+    const history_t *h = &host->history;
+    *visible = host->tools->tool_count - host->tools->hidden_count;
+    *context = (mu_context_t){h->storage->records, h->records};
+    if (selection->records) {
+        size_t count = 1 + h->records - selection->first_record;
+        if (count > selection->record_capacity) return 0;
+        selection->records[0] = context->records[0];
+        if (count > 1) memcpy(selection->records + 1, context->records + selection->first_record,
+                              (count - 1) * sizeof(*selection->records));
+        *context = (mu_context_t){selection->records, count};
+    }
+    input->context = context;
+    input->generation = host->result.context_generation + (selection != &host->active_context);
+    input->source_revision = host->result.archived_records + h->records;
+    input->first_record = host->result.archived_records + selection->first_record;
+    input->summary = selection->summary;
+    /* Visibility follows this candidate input, including its first request.
+     * The immutable registry still governs any unsolicited proposal. */
+    if (!input->summary.size) *visible -= host->tools->summary_only_count;
+    if (context->count && context->records[context->count - 1].kind == MU_RECORD_USER)
+        input->user_attachment = host->config->user_attachment;
+    return 1;
+}
+
 static void run_model(host_state_t *host)
 {
     const mu_host_config_t *config = host->config;
@@ -416,30 +445,12 @@ static void run_model(host_state_t *host)
     mu_model_input_t input = {0};
     mu_model_output_t output = {0};
     mu_event_t event = {0};
-    size_t visible = host->tools->tool_count - host->tools->hidden_count;
+    size_t visible;
     int rc;
 
     out->stage = MU_HOST_STAGE_MODEL;
     if (!reserve_request(host, model->max_actions + 1, model->max_bytes) || !accept_steering(host)) return;
-    context = (mu_context_t){h->storage->records, h->records};
-    if (selection->records) {
-        size_t count = 1 + h->records - selection->first_record;
-        if (count > selection->record_capacity) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
-        selection->records[0] = context.records[0];
-        if (count > 1) memcpy(selection->records + 1, context.records + selection->first_record,
-                              (count - 1) * sizeof(*selection->records));
-        context = (mu_context_t){ selection->records, count };
-    }
-    input.context = &context;
-    input.generation = out->context_generation + (host->has_candidate ? 1u : 0u);
-    input.source_revision = out->archived_records + h->records;
-    input.first_record = out->archived_records + selection->first_record;
-    input.summary = selection->summary;
-    /* Visibility follows this candidate input, including its first request.
-     * The immutable registry still governs any unsolicited proposal. */
-    if (!input.summary.size) visible -= host->tools->summary_only_count;
-    if (context.count && context.records[context.count - 1].kind == MU_RECORD_USER)
-        input.user_attachment = config->user_attachment;
+    if (!model_input(host, selection, &context, &input, &visible)) { fail(out, MU_HOST_CAPACITY, MU_OK); return; }
     if (config->reserve_model) {
         if (!config->reserve_model(config->budget_context)) { fail(out, MU_HOST_BUDGET, MU_OK); return; }
         if (cancelled(&config->cancel)) return;
@@ -668,7 +679,7 @@ mu_result_t mu_host_advance(void *state, size_t state_size, mu_host_event_t *eve
     return MU_OK;
 }
 
-mu_result_t mu_host_set_context(void *state, size_t state_size, const mu_host_context_t *context)
+static mu_result_t validate_context(void *state, size_t state_size, const mu_host_context_t *context)
 {
     host_state_t host;
     mu_context_t source;
@@ -691,6 +702,36 @@ mu_result_t mu_host_set_context(void *state, size_t state_size, const mu_host_co
     if (host.result.context_generation == (size_t)-1 ||
         context->record_capacity > (size_t)-1 / sizeof(*context->records)) return MU_SIZE_OVERFLOW;
     if (context->record_capacity < 1 + host.history.records - context->first_record) return MU_STORAGE_TOO_SMALL;
+    return MU_OK;
+}
+
+mu_result_t mu_host_measure(void *state, size_t size, const mu_host_context_t *candidate,
+                            mu_model_measure_fn measure, mu_model_measurement_t *measurement)
+{
+    host_state_t host;
+    mu_result_t rc;
+    mu_context_t context;
+    mu_model_input_t input = {0};
+    size_t visible;
+    if (!measure || !measurement) return MU_INVALID_ARGUMENT;
+    if (candidate && (rc = validate_context(state, size, candidate)) != MU_OK) return rc;
+    rc = enter_state(state, size, &host);
+    if (rc != MU_OK) return rc;
+    if (!host.pending_model || host.has_candidate) rc = MU_INVALID_STATE;
+    else if (model_input(&host, candidate ? candidate : &host.active_context, &context, &input, &visible))
+        *measurement = measure(host.model_state, &input, host.tools->tools, visible, &host.request);
+    else *measurement = (mu_model_measurement_t){.fit=MU_MODEL_UNMEASURED};
+    host.busy = 0;
+    memcpy(state, &host, sizeof(host));
+    return rc;
+}
+
+mu_result_t mu_host_set_context(void *state, size_t state_size, const mu_host_context_t *context)
+{
+    host_state_t host;
+    mu_result_t rc = validate_context(state, state_size, context);
+    if (rc != MU_OK) return rc;
+    memcpy(&host, state, sizeof(host));
     host.candidate_context = *context;
     host.has_candidate = 1;
     memcpy(state, &host, sizeof(host));

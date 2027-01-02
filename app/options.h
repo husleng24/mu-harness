@@ -4,6 +4,8 @@
 /** @file options.h
  * @brief Frontend argument parsing for single tasks and workbench startup.
  */
+/** Static diagnostic name, or "unknown" for an invalid mode. */
+const char *mu_task_memory_name(mu_memory_mode_t mode);
 /** Apply explicit arguments to initialized defaults without I/O. Missing model,
  * workspace and read consent are allowed for interactive onboarding. -C aliases
  * --workspace; a relative path must be resolved by the interactive frontend.
@@ -27,6 +29,11 @@ int mu_task_options_start(int argc, char **argv, mu_task_options_t *options, mu_
  * Omitted --memory selects decision. Decision retains two complete groups
  * unless --memory-keep-groups specifies a positive count. It has no trigger.
  * Checkpoint requires explicit trigger > keep >= 1 and uses no auxiliary model.
+ * Capacity takes the Decision limits and needs a main adapter with a
+ * measurement at submission. Restricted commands do not support it.
+ * Native is explicit for ordinary deepseek/deepseek-flash tasks, with no
+ * group counts, plan, delegate, isolated output, check supervisor or recall.
+ * It never implies permission to save a journal.
  * CLI request and step limits accept positive size_t, not the TUI settings range.
  * @return Nonzero on success; output is unchanged on failure.
  */

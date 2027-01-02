@@ -35,6 +35,10 @@ mu run --runtime restricted --deployment "$DEPLOYMENT" --manifest "$MANIFEST" \
 
 任务结果与回收结果分别报告。请求额度耗尽时，`result` 和 `stopped` 中的原因是 `request_budget`，步骤耗尽为 `step_budget`，模型拒绝为 `model_refused`。`cleanup.ok` 只表示回收是否成功。准备失败或租约到期可能先收到 `cleanup`，此时展示监督进程的原因并停止，不会导出。未收到回执时不能推定已回收。
 
+### 清理回执
+
+受限入口和[隔离开发](isolated.md)共用 `cleanup` 回执。`ok` 须为布尔值，`exit` 为整数，`reason` 为字符串。旧版回执可省略全部明细。一旦给出 `empty`、`removed`、`unmounted`、`errors` 中任意一项，就须给出全部四项。前三项为布尔值，`errors` 为字符串数组。仅当前三项都为真且错误数组为空时，`ok` 才为真。控制器拒绝含重复键（包括嵌套字段）、类型错误或自相矛盾的回执。合法回执只发布一次，保留扩展字段。工作进程退出码与清理是否成功分开判断。
+
 ## 核验与导出
 
 1. 将程序输出和模型答复视为未验证信息。单独批准核验命令。无核验及目标时只能结束，不交付。
@@ -74,6 +78,8 @@ python3 -B tests/guest/launch.py --revision "$rev" --inputs "$INPUTS" \
   --runtime-inputs "$RUNTIME" --job "$PWD/app/runtime/boot.py" \
   --guest-root --stdio --image "$d/control/image"
 python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" run mixed
+python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" run repair
+python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" run full-repair
 python3 -B tests/restricted/exercise.py "$b/mu" "$d/control" tui build --source "$d/source"
 ```
 

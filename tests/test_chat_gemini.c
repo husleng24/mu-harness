@@ -56,7 +56,7 @@ static mu_model_adapter_t model(fixture_t *f)
     if (f->gemini) { f->google = (mu_gemini_config_t){"policy", 4096, f, post}; return mu_gemini_model(&f->google); }
 #endif
 #ifdef MU_WITH_CHAT
-    f->chat = (mu_chat_config_t){"explicit-model", "policy", 4096, f, post, NULL}; return mu_chat_model(&f->chat);
+    f->chat = (mu_chat_config_t){"explicit-model", "policy", 4096, f, post, NULL, NULL}; return mu_chat_model(&f->chat);
 #else
     CHECK(0); return (mu_model_adapter_t){0};
 #endif
@@ -129,6 +129,246 @@ static void chat_request_bounds(void)
     adapter.discard(state);
     CHECK(!adapter.close(state));
     free(description);
+}
+
+static void flash_continuity(void)
+{
+    fixture_t f = {.wire = J_REPLY("stop", J_TEXT)};
+    mu_chat_config_t config = {"deepseek-flash", "policy", 4096, &f, post, "high", NULL};
+    mu_model_adapter_t a = mu_chat_native(&config);
+    mu_record_t r[4] = {{.kind = MU_RECORD_USER, .data.user = bytes("x")}};
+    mu_context_t context = {r, 1};
+    mu_model_input_t input = {.context = &context};
+    mu_request_t request = {.kind = MU_MODEL_REQUEST, .id = 5};
+    mu_model_output_t out;
+    mu_model_measurement_t first, m;
+    void *state = NULL;
+    unsigned char *text = malloc(MU_CHAT_NATIVE_REQUEST_CAP);
+    char *wire = malloc(MU_CHAT_WIRE_CAP);
+    size_t i, j, base, prefix;
+    {
+        mu_model_adapter_t ordinary = mu_chat_model(&config);
+        CHECK(text && wire && mu_chat_measurement(&a) && mu_chat_measurement(&ordinary));
+        CHECK(!mu_chat_measurement(NULL) && !mu_chat_measurement(&(mu_model_adapter_t){0}));
+    }
+    memset(text, 'x', MU_CHAT_NATIVE_REQUEST_CAP);
+    config.model = "other";
+    CHECK(a.open(a.configuration, &state) && !state);
+    config.model = "deepseek-flash";
+    CHECK(!a.open(a.configuration, &state));
+    first = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+    CHECK(first.fit == MU_MODEL_FITS && first.output_reserve == 4096 && first.window == 1000000);
+    CHECK(first.request_bytes > 1 && first.request_bytes < 1024 && first.input_tokens > 0);
+    base = first.request_bytes - 1;
+    r[0].data.user.data = text;
+    for (i = MU_CHAT_JSON_CAP; i <= MU_CHAT_WIRE_CAP; i *= 2) {
+        for (j = i - 1; j <= i + 1; ++j) {
+            r[0].data.user.size = j - base;
+            m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+            CHECK(m.fit == MU_MODEL_FITS && m.request_bytes == j && f.posts == 0);
+        }
+    }
+    /* Choose a cold request whose estimate fills the shared window
+     * exactly after reserving output. One more byte exceeds the budget. */
+    i = ((first.window - first.output_reserve) / 9) * 24;
+    r[0].data.user.size = i - base;
+    m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+    CHECK(m.fit == MU_MODEL_FITS && m.input_tokens + m.output_reserve == m.window);
+    ++r[0].data.user.size;
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_WINDOW);
+    /* A large input with no previous usage can exhaust tokens or local bytes
+     * independently. Neither the measurement nor a refused prepare can post. */
+    r[0].data.user.size = MU_CHAT_NATIVE_REQUEST_CAP - base;
+    m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+    CHECK(m.fit == MU_MODEL_WINDOW && m.request_bytes == MU_CHAT_NATIVE_REQUEST_CAP);
+    out = prepare(&a, state, &context);
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && !strcmp(mu_chat_failure_code(out.text), "context_window"));
+    a.discard(state);
+    ++r[0].data.user.size;
+    m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+    CHECK(m.fit == MU_MODEL_EXCEEDS && m.request_bytes == MU_CHAT_NATIVE_REQUEST_CAP + 1u);
+    out = prepare(&a, state, &context);
+    CHECK(out.decision.kind == MU_DECISION_FAILURE && !strcmp(mu_chat_failure_code(out.text), "request_capacity"));
+    a.discard(state);
+    CHECK(!f.posts);
+
+    /* A committed prompt count already covers the old request and its reply
+     * includes private text. Charge only new tool results on the next turn. */
+    r[0].data.user.size = MU_CHAT_WIRE_CAP + 1u;
+    strcpy(wire, "{\"usage\":{\"prompt_tokens\":300000,\"completion_tokens\":30000},"
+                 "\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+                 "\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"");
+    prefix = strlen(wire);
+    i = 3 * MU_CHAT_JSON_CAP;
+    memset(wire + prefix, 'p', i);
+    strcpy(wire + prefix + i, "\",\"tool_calls\":[" J_CALL "]}}]}");
+    f.wire = wire;
+    out = prepare(&a, state, &context);
+    CHECK(f.posts == 1 && f.request_bytes > MU_CHAT_WIRE_CAP && out.decision.kind == MU_DECISION_ACTIONS);
+    CHECK(out.usage.known && !a.commit(state));
+    r[1] = (mu_record_t){.kind = MU_RECORD_DECISION, .request_id = 5};
+    r[1].data.decision.kind = MU_DECISION_ACTIONS;
+    r[2] = (mu_record_t){.kind = MU_RECORD_ACTION, .request_id = 5};
+    r[2].data.action = (mu_action_t){1, bytes("read_file"), bytes("{}")};
+    r[3] = (mu_record_t){.kind = MU_RECORD_OBSERVATION, .request_id = 7};
+    r[3].data.observation.model_request_id = 5;
+    r[3].data.observation.action_id = 1;
+    r[3].data.observation.status = MU_ACTION_OK;
+    r[3].data.observation.output = bytes("result");
+    request.id = 8;
+    context.count = 4;
+    m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+    CHECK(m.fit == MU_MODEL_FITS && m.request_bytes > MU_CHAT_WIRE_CAP + i);
+    CHECK(m.input_tokens > 330000 && m.input_tokens < 331000 && f.posts == 1);
+    f.wire = J_REPLY("stop", J_TEXT);
+    out = prepare(&a, state, &context);
+    CHECK(f.posts == 2 && f.request_bytes == m.request_bytes && out.decision.kind == MU_DECISION_COMPLETE);
+    a.discard(state);
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).input_tokens == m.input_tokens);
+    CHECK(!a.close(state));
+    free(text);
+    free(wire);
+}
+
+static mu_http_result_t inspect_snapshot(void *context, const char *body, const mu_cancel_t *cancel,
+    char *response, size_t capacity, size_t *size, long *status)
+{
+    fixture_t *f = context;
+    mu_json_t request = {0}, envelope = {0};
+    yyjson_val *messages, *last, *content, *root, *budget;
+    CHECK(mu_json_read(&request, body, strlen(body), MU_CHAT_NATIVE_REQUEST_CAP));
+    messages = yyjson_obj_get(yyjson_doc_get_root(request.doc), "messages");
+    last = yyjson_arr_get_last(messages);
+    CHECK(yyjson_arr_size(messages) == (f->posts == 0 ? 2u : f->posts == 1 ? 4u : 3u));
+    CHECK(yyjson_equals_str(yyjson_obj_get(last, "role"), f->posts == 1 ? "tool" : "user"));
+    if (f->posts) CHECK(yyjson_equals_str(yyjson_obj_get(yyjson_arr_get(messages, 1), "content"),
+                                         "{\"task\":\"original\"} "));
+    content = yyjson_obj_get(last, "content");
+    CHECK(mu_json_read(&envelope, yyjson_get_str(content), yyjson_get_len(content), MU_CHAT_NATIVE_REQUEST_CAP));
+    root = yyjson_doc_get_root(envelope.doc);
+    budget = yyjson_obj_get(root, "budget");
+    CHECK(mu_json_tree(root) && yyjson_is_uint(yyjson_obj_get(budget, "left")));
+    CHECK(yyjson_get_uint(yyjson_obj_get(yyjson_doc_get_root(request.doc), "max_tokens")) ==
+          (f->posts == 1 ? 7u : 4096u));
+    if (f->posts == 1) CHECK(yyjson_get_uint(yyjson_obj_get(budget, "max_tokens")) == 7);
+    CHECK(yyjson_get_uint(yyjson_obj_get(budget, "left")) == (f->posts ? 0u : 1u));
+    if (!f->posts) CHECK(yyjson_equals_str(yyjson_obj_get(root, "task"), "original"));
+    else if (f->posts == 1) {
+        CHECK(yyjson_equals_str(yyjson_obj_get(last, "tool_call_id"), "c"));
+        CHECK(yyjson_equals_str(yyjson_obj_get(root, "output"), "{\"budget\":999}"));
+    } else CHECK(yyjson_equals_str(yyjson_obj_get(root, "kind"), "mu_context_projection"));
+    mu_json_close(&envelope);
+    mu_json_close(&request);
+    return post(context, body, cancel, response, capacity, size, status);
+}
+
+static void flash_snapshot(void)
+{
+    fixture_t f = {.wire = "{\"usage\":{\"prompt_tokens\":2000,\"completion_tokens\":11},"
+                           "\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+                           "\"message\":" J_ACTIONS(J_CALL) "}]}"};
+    char snapshot[1024] = "{\"left\":1,\"left\":2}";
+    mu_chat_config_t config = {"deepseek-flash", "policy", 4096, &f, inspect_snapshot, "high", snapshot};
+    mu_model_adapter_t a = mu_chat_native(&config);
+    mu_record_t records[4] = {
+        {.kind=MU_RECORD_USER, .data.user=bytes("{\"task\":\"original\"} ")},
+        {.kind=MU_RECORD_DECISION, .request_id=5, .data.decision.kind=MU_DECISION_ACTIONS},
+        {.kind=MU_RECORD_ACTION, .request_id=5, .data.action={1, bytes("read_file"), bytes("{}")}},
+        {.kind=MU_RECORD_OBSERVATION, .request_id=7, .data.observation={.model_request_id=5,
+            .action_id=1, .status=MU_ACTION_OK, .output=bytes("{\"budget\":999}")}}
+    };
+    mu_context_t context = {records, 1};
+    mu_model_input_t input = {.context = &context};
+    mu_request_t request = {.kind=MU_MODEL_REQUEST, .id=5};
+    mu_model_output_t out;
+    mu_model_measurement_t m;
+    mu_cancel_t cancel = {0};
+    void *state;
+    size_t turn;
+    CHECK(!a.open(a.configuration, &state));
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_UNMEASURED);
+    CHECK(prepare(&a, state, &context).decision.kind == MU_DECISION_FAILURE && !f.posts);
+    a.discard(state);
+    {
+        const char *invalid[] = {"0", "-1", "1.0", "true", "null", "4097", "1,\"max_tokens\":1"};
+        size_t i;
+        for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+            snprintf(snapshot, sizeof(snapshot), "{\"max_tokens\":%s}", invalid[i]);
+            CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_UNMEASURED);
+            CHECK(prepare(&a, state, &context).decision.kind == MU_DECISION_FAILURE && !f.posts);
+            a.discard(state);
+        }
+    }
+    /* This first snapshot exceeds the entire next request. Its removal
+     * must not invalidate coverage of the remaining metered prefix. */
+    memset(snapshot, ' ', sizeof(snapshot));
+    strcpy(snapshot + sizeof(snapshot) - sizeof("{\"left\":1}"), "{\"left\":1}");
+    records[0].data.user = bytes("{\"budget\":false}");
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_UNMEASURED);
+    records[0].data.user = bytes("{\"task\":\"original\"} ");
+    for (turn = 0; turn < 3; ++turn) {
+        if (turn == 1) {
+            strcpy(snapshot, "{\"left\":0,\"max_tokens\":7}");
+            f.wire = J_REPLY("stop", J_TEXT);
+            context.count = 4;
+            request.id = 8;
+        } else if (turn == 2) {
+            strcpy(snapshot, "{\"left\":0}");
+            input.generation = 1;
+            input.source_revision = 4;
+            input.first_record = 1;
+        }
+        m = mu_chat_measurement(&a)(state, &input, NULL, 0, &request);
+        CHECK(m.fit == MU_MODEL_FITS && f.posts == turn);
+        CHECK(m.output_reserve == (turn == 1 ? 7u : 4096u));
+        if (turn == 1) CHECK(m.request_bytes < sizeof(snapshot) && m.input_tokens > 2011);
+        if (turn == 2) CHECK(m.input_tokens < 2011);
+        CHECK(!a.prepare(state, &input, NULL, 0, &request, &cancel, &out));
+        CHECK(f.request_bytes == m.request_bytes && f.posts == turn + 1);
+        CHECK(out.decision.kind == (turn ? MU_DECISION_COMPLETE : MU_DECISION_ACTIONS));
+        if (turn == 1) a.discard(state);
+        else CHECK(!a.commit(state));
+    }
+    CHECK(!a.close(state));
+}
+
+static void flash_new_generation(void)
+{
+    fixture_t f = {.wire = "{\"usage\":{\"prompt_tokens\":995900,\"completion_tokens\":100},"
+                           "\"id\":\"r\",\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\","
+                           "\"message\":" J_ACTIONS(J_CALL) "}]}"};
+    mu_chat_config_t config = {"deepseek-flash", "policy", 4096, &f, post, NULL, NULL};
+    mu_model_adapter_t a = mu_chat_native(&config);
+    mu_record_t records[4] = {
+        {.kind=MU_RECORD_USER, .data.user=bytes("test")},
+        {.kind=MU_RECORD_DECISION, .request_id=5, .data.decision.kind=MU_DECISION_ACTIONS},
+        {.kind=MU_RECORD_ACTION, .request_id=5, .data.action={1, bytes("read_file"), bytes("{}")}},
+        {.kind=MU_RECORD_OBSERVATION, .request_id=7, .data.observation={.model_request_id=5,
+            .action_id=1, .status=MU_ACTION_OK, .output=bytes("saved")}}
+    };
+    mu_context_t context = {records, 1};
+    mu_model_input_t input = {.context = &context}, replacement = {.context = &context,
+                              .generation=1, .source_revision=4, .first_record=1};
+    mu_request_t request = {.kind=MU_MODEL_REQUEST, .id=8};
+    mu_model_output_t out;
+    mu_cancel_t cancel = {0};
+    void *state;
+    CHECK(!a.open(a.configuration, &state));
+    out = prepare(&a, state, &context);
+    CHECK(out.decision.kind == MU_DECISION_ACTIONS && !a.commit(state));
+    context.count = 4;
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_WINDOW);
+    CHECK(mu_chat_measurement(&a)(state, &replacement, NULL, 0, &request).fit == MU_MODEL_FITS);
+    CHECK(f.posts == 1);
+    f.wire = J_REPLY("stop", J_TEXT);
+    CHECK(!a.prepare(state, &replacement, NULL, 0, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && !out.usage.known && f.posts == 2);
+    a.discard(state);
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_WINDOW);
+    CHECK(!a.prepare(state, &replacement, NULL, 0, &request, &cancel, &out));
+    CHECK(out.decision.kind == MU_DECISION_COMPLETE && !a.commit(state));
+    CHECK(mu_chat_measurement(&a)(state, &input, NULL, 0, &request).fit == MU_MODEL_UNMEASURED);
+    CHECK(!a.close(state));
 }
 
 static void chat_protocol(void)
@@ -318,7 +558,7 @@ static void json_boundaries(void)
 int main(void)
 {
 #ifdef MU_WITH_CHAT
-    chat_protocol(); chat_request_bounds(); capacities(0);
+    chat_protocol(); chat_request_bounds(); capacities(0); flash_continuity(); flash_new_generation(); flash_snapshot();
 #endif
 #ifdef MU_WITH_GEMINI
     gemini_protocol(); capacities(1);

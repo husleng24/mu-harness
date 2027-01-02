@@ -2,6 +2,7 @@
 #define MU_CHANGES_H
 #include "env.h"
 #include "shared/local_limits.h"
+#define MU_CHANGE_PATHS 64u /**< Maximum distinct paths per workspace report. */
 typedef struct mu_changes mu_changes_t; /**< Optional caller-owned local task report. */
 #include "shared/receipt.h"
 

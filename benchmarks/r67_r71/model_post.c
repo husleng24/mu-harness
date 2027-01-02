@@ -13,7 +13,15 @@
 #include <sys/socket.h>
 #include <time.h>
 
+/* Fixed at link time. The guest and peer must both select the new wire;
+ * no request can negotiate a larger limit on a historical study channel. */
+#ifdef MU_STUDY_NATIVE
+#define TAG UINT32_C(0x6d757332) /* mus2 */
+#define REQUEST_BYTES 1048576u
+#else
 #define TAG UINT32_C(0x6d757331) /* mus1 */
+#define REQUEST_BYTES 262144u
+#endif
 
 static int endpoint(void)
 {
@@ -83,7 +91,7 @@ mu_http_result_t mu_deepseek_post(void *context, const char *body, const mu_canc
     if (cancel->requested && cancel->requested(cancel->context)) return MU_HTTP_CANCELLED;
     if (state->calls >= state->limit || state->calls >= 70) return MU_HTTP_BUDGET;
     if (now < 0 || state->timeout_ms <= 0 || state->timeout_ms > INT64_MAX-now ||
-        strcmp(service->api_key, "mu-r67-synthetic") || !length || length > MU_CHAT_JSON_CAP)
+        strcmp(service->api_key, "mu-r67-synthetic") || !length || length > REQUEST_BYTES)
         return MU_HTTP_ERROR;
     end = now+state->timeout_ms;
     p = (struct pollfd){endpoint(), POLLIN, 0};

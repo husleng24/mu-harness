@@ -154,6 +154,7 @@ if(MU_BUILD_MODELS OR MU_BUILD_TOOLS OR MU_BUILD_TUI)
         adapters/actions/discovery.c adapters/actions/process.c adapters/actions/jobs.c
         adapters/actions/job_tools.c adapters/actions/rules.c adapters/actions/skills.c)
     target_link_libraries(mu_tools PUBLIC mu_env mukernel mu_mcp mu_guidance mu_verification mu_mutation)
+    target_sources(mu_tools PRIVATE adapters/actions/versions.c)
     add_library(mu_context STATIC app/coding/context.c)
     target_include_directories(mu_context PUBLIC app/coding)
     target_link_libraries(mu_context PUBLIC mu_env mu_json)
@@ -202,6 +203,10 @@ endif()
 if(MU_BUILD_AUTH OR MU_BUILD_MODELS)
     find_package(CURL 7.61 REQUIRED)
     find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
+    if(MU_BUILD_DEEPSEEK)
+        target_compile_definitions(mu_tools PRIVATE MU_NATIVE_DIGEST)
+        target_link_libraries(mu_tools PRIVATE OpenSSL::Crypto)
+    endif()
     target_compile_definitions(mu PRIVATE MU_WITH_HTTPS)
     target_link_libraries(mu PRIVATE CURL::libcurl OpenSSL::Crypto)
 endif()
@@ -272,6 +277,16 @@ endif()
 
 if(MU_BUILD_CHAT)
     target_sources(mu PRIVATE app/runtime/command.c)
+    if(MU_BUILD_DEEPSEEK)
+        target_compile_definitions(mu PRIVATE MU_WITH_ISOLATED)
+        if(MU_BUILD_TESTS)
+            find_package(Python3 COMPONENTS Interpreter REQUIRED)
+            add_test(NAME isolated_entry COMMAND ${Python3_EXECUTABLE} -IB
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/coding/test_isolated.py $<TARGET_FILE:mu>)
+            add_test(NAME isolated_git COMMAND ${Python3_EXECUTABLE} -IB
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/coding/test_isolated_git.py)
+        endif()
+    endif()
     if(MU_BUILD_TUI)
         target_sources(mu_tui PRIVATE app/tui/restricted.c)
     endif()
@@ -512,12 +527,23 @@ if(MU_BUILD_TESTS)
         endif()
         if(TARGET decision_peer AND MU_BUILD_DEEPSEEK)
             set_property(TARGET decision_peer PROPERTY EXCLUDE_FROM_ALL FALSE)
+            add_test(NAME native_session COMMAND ${Python3_EXECUTABLE} -BS
+                ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_native_session.py $<TARGET_FILE:decision_peer>
+                $<BOOL:${MU_BUILD_STORE}>)
+            set_tests_properties(native_session PROPERTIES TIMEOUT 60)
             add_test(NAME candidate_cli COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_candidate.py $<TARGET_FILE:decision_peer>)
             add_test(NAME environment_pair COMMAND ${Python3_EXECUTABLE} -B
                 ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/environment_pair.py $<TARGET_FILE:decision_peer>)
             set_tests_properties(candidate_cli environment_pair PROPERTIES TIMEOUT 60)
             if(MU_BUILD_STORE)
+                foreach(probe interrupted_evidence recovery_inputs)
+                    add_test(NAME ${probe} COMMAND ${Python3_EXECUTABLE} -BS
+                        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_${probe}.py
+                        $<TARGET_FILE:decision_peer> $<TARGET_FILE:mu>)
+                endforeach()
+                add_test(NAME native_effects COMMAND ${Python3_EXECUTABLE} -BS
+                    ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_native_effects.py $<TARGET_FILE:decision_peer>)
                 add_test(NAME decision_continuity COMMAND ${Python3_EXECUTABLE} -B
                     ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/decision/test_continuity.py $<TARGET_FILE:decision_peer>)
                 set_tests_properties(decision_continuity PROPERTIES TIMEOUT 90)

@@ -8,6 +8,7 @@
  */
 /** Decode an exact foreground proposal. On success return nonzero, borrow
  * cwd and script from root and copy the selected span (zero length if none).
+ * A boolean test marker is optional metadata, never part of command identity.
  * No authorization, lookup of live logs, runtime or command execution. */
 int mu_bash_decode(yyjson_val *root, const char **cwd, const char **script, mu_log_span_t *source);
 /** Compare explicit selections, including the no-source case. */

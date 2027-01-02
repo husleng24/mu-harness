@@ -43,21 +43,65 @@ typedef struct {
     size_t live; /**< Resources awaiting a confirmed stop. Never a PID. */
     char resources[4096]; /**< Local process metadata only. No input, command or logs. */
     size_t local_run, local_request; /**< Unconfirmed effect. Run zero denotes a local operator transfer recorded as a resource. */
+    int native; /**< Immutable native-session policy, never restored from a journal. */
     size_t confined_request; /**< Volatile one-shot evidence. Only the trusted action adapter may set
-        this after a confirmed confined failure. Never set from observation text, load or replay. */
+        this after a confirmed confined failure, including a settled native repository
+        timeout or signal. Never set from observation text, load or replay. */
     size_t checked_request; /**< Volatile one-shot evidence from the trusted action adapter only.
         Set before OBSERVED for a normally exited, failed check after verified isolation and
         cleanup. Neither a command name nor the observation is evidence. Never restored. */
-    size_t edit_attempt; /**< Request for which the single-task journal accepts native edit
-        evidence. Volatile, set by the journal only. Does not grant write authority. */
+    size_t edit_attempt; /**< Request eligible for exact edit evidence. Set by the journal at
+        attempt or the volatile owner at approval. Does not prove execution or grant authority. */
     size_t conflict_request; /**< Volatile native edit conflict detected before publication,
         with complete target cleanup. Only the file adapter may attest this request. */
+    size_t missing_request; /**< Exact edit stopped before matching because the inspected
+        leaf was absent. Attested by the file adapter only after complete cleanup. */
 } mu_receipt_t;
+
+/** Which failure evidence the owner admits for an effectful action. */
+typedef enum {
+    MU_RECEIPT_EFFECT, /**< Ordinary effect, including any unrecognized tool. */
+    MU_RECEIPT_CHECK, /**< Check routed to the trusted isolated supervisor. */
+    MU_RECEIPT_EDIT, /**< Exact edit with matching enforced before publication. */
+    MU_RECEIPT_PROCESS /**< Foreground command. Its execution environment determines the proof. */
+} mu_receipt_effect_t;
 
 /** Clear transient evidence on a new attempt or change of owner. */
 static inline void mu_receipt_reset_attempt(mu_receipt_t *r)
 {
-    r->confined_request = r->checked_request = 0;
+    r->confined_request = r->checked_request = r->missing_request = 0;
     r->edit_attempt = r->conflict_request = 0;
+}
+
+/** Start collecting evidence for this request. The owner retains the original
+ * classification through publication. No adapter claim survives this call. */
+static inline void mu_receipt_prepare(mu_receipt_t *r, size_t request, mu_receipt_effect_t effect)
+{
+    mu_receipt_reset_attempt(r);
+    if (effect == MU_RECEIPT_EDIT) r->edit_attempt = request;
+}
+
+/** Count all transient claims, including stale or contradictory ones. */
+static inline int mu_receipt_claims(const mu_receipt_t *r)
+{
+    return !!r->checked_request + !!r->conflict_request + !!r->missing_request + !!r->confined_request;
+}
+
+/** Return the static name of a uniquely attested failure for the owner's
+ * request, or NULL. Disposable repositories require confinement even on
+ * normal exit. This only matches evidence. The owner must also confirm
+ * publication of the corresponding failed observation before settlement. */
+static inline const char *mu_receipt_failure(const mu_receipt_t *r, size_t request,
+                                            mu_receipt_effect_t effect, int disposable)
+{
+    if (!request || mu_receipt_claims(r) != 1) return NULL;
+    if (effect == MU_RECEIPT_EDIT && request == r->edit_attempt) {
+        if (request == r->conflict_request) return "conflict";
+        if (request == r->missing_request) return "missing";
+    }
+    if (disposable)
+        return effect == MU_RECEIPT_PROCESS && request == r->confined_request ? "confined" : NULL;
+    if (effect == MU_RECEIPT_CHECK && request == r->checked_request) return "checked";
+    return NULL;
 }
 #endif

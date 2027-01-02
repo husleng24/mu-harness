@@ -97,7 +97,7 @@ static mu_session_result_t run(mu_store_t *s, size_t parent, size_t *id, int den
     return run_started(deny);
 }
 
-typedef struct { int lines, unknown, effects, accepted, observed, denied, goal, checked, conflicts, errors; } report_t;
+typedef struct { int lines, unknown, effects, accepted, observed, denied, goal, checked, conflicts, missing, errors; } report_t;
 static int collect(void *context, const char *line)
 {
     report_t *r = context;
@@ -109,11 +109,13 @@ static int collect(void *context, const char *line)
     ++r->lines;
     if (yyjson_get_uint(yyjson_obj_get(root, "unresolved"))) ++r->unknown;
     if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "effect")) ++r->effects;
-    if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "checked") ||
+    if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "missing") ||
+        yyjson_equals_str(yyjson_obj_get(root, "operation"), "checked") ||
         yyjson_equals_str(yyjson_obj_get(root, "operation"), "conflict")) {
         yyjson_val *reviewed = yyjson_obj_get(root, "reviewed");
         CHECK(yyjson_is_uint(reviewed) && yyjson_get_uint(reviewed) == 0);
         if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "checked")) ++r->checked;
+        else if (yyjson_equals_str(yyjson_obj_get(root, "operation"), "missing")) ++r->missing;
         else ++r->conflicts;
     }
     if (yyjson_equals_str(yyjson_obj_get(root, "goal"), "test \"goal\"\nnext")) ++r->goal;
@@ -343,33 +345,109 @@ static void test_failed_read(int classified, int pending)
     CHECK(!mu_store_delete(s, id) && !mu_store_close(s));
 }
 
-static mu_store_effect_t classify_tool(mu_bytes_t name)
+static mu_receipt_effect_t classify_tool(mu_bytes_t name)
 {
-    if (name.size == 6 && !memcmp(name.data, "effect", 6)) return MU_STORE_CHECK;
-    if (name.size == 6 && !memcmp(name.data, "editor", 6)) return MU_STORE_EDIT;
-    return MU_STORE_EFFECT;
+    if (name.size == 6 && !memcmp(name.data, "effect", 6)) return MU_RECEIPT_CHECK;
+    if (name.size == 6 && !memcmp(name.data, "editor", 6)) return MU_RECEIPT_EDIT;
+    if (name.size == 6 && !memcmp(name.data, "shells", 6)) return MU_RECEIPT_PROCESS;
+    return MU_RECEIPT_EFFECT;
 }
 
-static void check_handoff(const char *dir, size_t parent, int edit)
+/* An explicit continuation spends the original allowance. Old journal
+ * copies must not read or mutate the new Run even when request IDs repeat. */
+static void test_disposable_continuation(void)
+{
+    enum { NEXT, REPEAT, EXHAUSTED, LIVE, HELD, UNCERTAIN, COMPLETED, ORDINARY, GRANT, NO_RECORD,
+           HOST_ERROR, SESSION_ERROR, ROLLBACK };
+    struct stat st;
+    int i;
+    CHECK(!stat(workspace, &st));
+    for (i = NEXT; i <= ROLLBACK; ++i) {
+        char dir[] = "/tmp/mu-continue-XXXXXX", file[128];
+        mu_workspace_id_t id = {(uintmax_t)st.st_dev, st.st_ino};
+        mu_store_t *s = NULL;
+        mu_receipt_t receipt = {.native=1}, saved = {0};
+        mu_session_result_t result;
+        mu_host_journal_t parent;
+        size_t first, second = 0, third = 0;
+        report_t report = {0};
+        sqlite3_vfs vfs;
+        CHECK(mkdtemp(dir) && snprintf(file, sizeof(file), "%s/memory.sqlite3", dir) > 0);
+        if (i == ROLLBACK) install_faults(&vfs);
+        if (i == ORDINARY) CHECK(!mu_store_open(dir, workspace, 1, &s));
+        else CHECK(!mu_store_create_disposable(dir, workspace, &id, &s));
+        CHECK(!mu_store_fund(s, 0, i == EXHAUSTED ? 1u : 4u, &receipt));
+        CHECK(!mu_store_start_task(s, 0, "first", trusted_reader, classify_tool, &actual, &first));
+        CHECK(mu_store_continue_disposable(s, first, "second", &actual, &second));
+        mu_fake_init(&f, 7);
+        f.model_failure = i != COMPLETED && i != NO_RECORD;
+        result = run_started(0);
+        CHECK(result.main.has_finish && result.main.finish == (f.model_failure ? MU_MODEL_FAILURE : MU_COMPLETED));
+        if (i == NO_RECORD) result.main.finish = MU_MODEL_FAILURE;
+        if (i == HOST_ERROR) result.main.error = MU_HOST_CLEANUP;
+        if (i == SESSION_ERROR) result.error = MU_SESSION_BUDGET;
+        receipt.live = i == LIVE;
+        receipt.uncertain = i == UNCERTAIN;
+        receipt.budget.held = i == HELD;
+        CHECK(!mu_store_finish(s, &result));
+        CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, first, 0, collect, &report) && report.lines >= 3);
+        CHECK(mu_store_start(s, first, "second", NULL, &actual, &second));
+        CHECK(mu_store_continue_disposable(s, first+1, "second", &actual, &second));
+        parent = actual;
+        if (i == GRANT) ++receipt.budget.granted;
+        if (i == ROLLBACK) { hits = 0; inject = 3; }
+        if (i != NEXT && i != REPEAT) {
+            CHECK(mu_store_continue_disposable(s, first, "second", &actual, &second) && !second);
+        } else {
+            mu_record_t row = {.kind=MU_RECORD_USER};
+            mu_journal_entry_t e = {.phase=MU_JOURNAL_PUBLISHED, .records={&row,1}};
+            unsigned char bytes[128];
+            receipt.edit_attempt = receipt.conflict_request = receipt.confined_request = 2;
+            CHECK(!mu_store_continue_disposable(s, first, "second", &actual, &second) && second != first);
+            CHECK(receipt.budget.granted == 4 && receipt.budget.charged == 1);
+            CHECK(!receipt.edit_attempt && !mu_receipt_claims(&receipt));
+            CHECK(parent.write(parent.context, &e));
+            mu_fake_init(&f, 7);
+            f.model_failure = i == REPEAT;
+            result = run_started(0);
+            CHECK(result.main.has_finish && result.main.finish == (i == NEXT ? MU_COMPLETED : MU_MODEL_FAILURE));
+            CHECK(!mu_store_finish(s, &result));
+            CHECK(parent.read(parent.context, 1, 1, &row, bytes, sizeof(bytes)));
+            CHECK(!actual.read(actual.context, 1, 1, &row, bytes, sizeof(bytes)));
+            CHECK(row.kind == MU_RECORD_DECISION && row.request_id == 1);
+            CHECK(!mu_store_receipt(s, &saved) && saved.budget.granted == 4 &&
+                  saved.budget.charged == (i == NEXT ? 3u : 2u));
+            CHECK(mu_store_continue_disposable(s, second, "third", &actual, &third) && !third);
+            CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, second, 0, collect, &report));
+        }
+        CHECK(!mu_store_close(s));
+        if (i == ROLLBACK) CHECK(hits == 1 && sqlite3_vfs_unregister(&vfs) == SQLITE_OK);
+        if (i != ORDINARY) CHECK(mu_store_open(dir, workspace, 0, &s));
+        CHECK(!unlink(file) && !rmdir(dir));
+    }
+}
+
+static void check_handoff(const char *dir, size_t parent, mu_receipt_effect_t tool, int absent)
 {
     mu_store_t *s = NULL;
-    mu_receipt_t receipt = {.checked_request=2, .conflict_request=2};
+    mu_receipt_t receipt = {.checked_request=2, .conflict_request=2, .missing_request=2};
     mu_store_pending_t pending;
     mu_session_result_t result;
     report_t report = {0};
     size_t child;
     CHECK(!mu_store_open(dir, workspace, 0, &s));
     CHECK(!mu_store_visit(s, MU_STORE_HANDOFF, parent, 0, collect, &report));
-    CHECK(report.checked == !edit && report.conflicts == edit && report.errors == 1 && report.accepted == 1 && !report.unknown);
+    CHECK(report.checked == (tool == MU_RECEIPT_CHECK) && report.conflicts == (tool == MU_RECEIPT_EDIT && !absent) &&
+          report.missing == absent && report.errors == 1 && report.accepted == 1 && !report.unknown);
     CHECK(!mu_store_pending(s, &pending) && !pending.run);
     CHECK(!mu_store_fund(s, parent, 2, &receipt));
-    CHECK(!receipt.uncertain && !receipt.checked_request && !receipt.conflict_request);
+    CHECK(!receipt.uncertain && !receipt.checked_request && !receipt.conflict_request && !receipt.missing_request);
 
     /* A new run can reuse request numbers but cannot reuse a check. Even
      * with an explicit new grant an ordinary failure must stay unresolved. */
-    receipt.checked_request = receipt.conflict_request = 2;
+    receipt.checked_request = receipt.conflict_request = receipt.missing_request = 2;
     CHECK(!mu_store_start_task(s, parent, "handoff", NULL, classify_tool, &actual, &child));
-    CHECK(!receipt.checked_request && !receipt.conflict_request);
+    CHECK(!receipt.checked_request && !receipt.conflict_request && !receipt.missing_request);
     mu_fake_init(&f, 7);
     f.tool_failure = 1;
     result = run_started(0);
@@ -383,11 +461,11 @@ static void check_handoff(const char *dir, size_t parent, int edit)
 
 /* Only exercise the Store's side of the evidence contract. The executor
  * must independently establish the failure category before supplying a request ID. */
-static void test_failure_receipt(mu_store_effect_t tool)
+static void test_failure_receipt(mu_receipt_effect_t tool, int isolated, int absent)
 {
-    int classified = tool != MU_STORE_EFFECT, edit = tool == MU_STORE_EDIT;
+    int classified = tool != MU_RECEIPT_EFFECT, edit = tool == MU_RECEIPT_EDIT, process = tool == MU_RECEIPT_PROCESS;
     enum { NO_PROPOSAL, STALE, MISSING, REQUEST, PAYLOAD, PROPOSAL, STREAM, POSITION, WRONG_OWNER,
-           NO_GRANT, WRONG_TOOL, LATE, BOTH, MULTIPLE, CROSS_CLAIM, SUCCESS, INTERRUPTED, ROLLBACK, VERIFIED, CASES };
+           LATE, SWAP, SUCCESS, INTERRUPTED, ROLLBACK, VERIFIED, NO_GRANT, WRONG_TOOL, BOTH, MULTIPLE, CROSS_CLAIM, CASES };
     struct stat st;
     mu_workspace_id_t id;
     sqlite3_vfs vfs;
@@ -398,7 +476,11 @@ static void test_failure_receipt(mu_store_effect_t tool)
         char dir[] = "/tmp/mu-disposable-XXXXXX", file[128];
         mu_store_t *s = NULL;
         mu_receipt_t receipt = {0};
-        size_t *claim = edit ? &receipt.conflict_request : classified ? &receipt.checked_request : &receipt.confined_request;
+        int classified_run = classified && i != WRONG_OWNER && i != NO_GRANT;
+        size_t *claim = process ? (classified_run ? &receipt.confined_request : &receipt.checked_request) :
+                        edit ? (absent ? &receipt.missing_request : &receipt.conflict_request) :
+                        classified ? &receipt.checked_request : &receipt.confined_request;
+        receipt.native = i != WRONG_OWNER && (isolated || process || !classified);
         mu_store_pending_t pending;
         mu_request_t req = {.kind=MU_MODEL_REQUEST, .id=1};
         mu_journal_entry_t e = {.phase=MU_JOURNAL_ATTEMPT, .request=&req, .first=1, .max_records=2, .max_bytes=128};
@@ -407,7 +489,7 @@ static void test_failure_receipt(mu_store_effect_t tool)
         size_t run_id;
         CHECK(mkdtemp(dir) && snprintf(file, sizeof(file), "%s/memory.sqlite3", dir) > 0);
         if (i == ROLLBACK) install_faults(&vfs);
-        if (classified != (i == WRONG_OWNER)) {
+        if (!isolated && classified != (i == WRONG_OWNER)) {
             CHECK(!mu_store_open(dir, workspace, 1, &s) && !mu_store_close(s));
             CHECK(mu_store_create_disposable(dir, workspace, &id, &s));
             CHECK(!mu_store_open(dir, workspace, 0, &s));
@@ -417,7 +499,7 @@ static void test_failure_receipt(mu_store_effect_t tool)
         CHECK(!mu_store_fund(s, 0, 1, &receipt));
         if (classified && i == WRONG_OWNER)
             CHECK(mu_store_start_task(s, 0, "disposable", NULL, classify_tool, &actual, &run_id));
-        if (classified && i != NO_GRANT && i != WRONG_OWNER)
+        if (classified_run)
             CHECK(!mu_store_start_task(s, 0, "mismatch", NULL, classify_tool, &actual, &run_id));
         else CHECK(!mu_store_start(s, 0, "mismatch", NULL, &actual, &run_id));
         if (i == NO_GRANT)
@@ -430,7 +512,7 @@ static void test_failure_receipt(mu_store_effect_t tool)
         }
         CHECK(!actual.write(actual.context, &e));
         batch[0].data.decision.kind = MU_DECISION_ACTIONS;
-        batch[1].data.action = (mu_action_t){1, {(const unsigned char *)(i == WRONG_TOOL ? "change" : edit ? "editor" : "effect"),6}, {NULL,0}};
+        batch[1].data.action = (mu_action_t){1, {(const unsigned char *)(i == WRONG_TOOL ? "change" : edit ? "editor" : process ? "shells" : "effect"),6}, {NULL,0}};
         e = (mu_journal_entry_t){.phase=MU_JOURNAL_OBSERVED, .first=1, .records={batch,2}};
         CHECK(!actual.write(actual.context, &e));
         e.phase = MU_JOURNAL_PUBLISHED;
@@ -441,23 +523,34 @@ static void test_failure_receipt(mu_store_effect_t tool)
         e = (mu_journal_entry_t){.phase=MU_JOURNAL_ATTEMPT, .request=&req, .first=3, .max_records=1, .max_bytes=128};
         *claim = 2;
         CHECK(!actual.write(actual.context, &e) && !*claim && receipt.uncertain);
-        CHECK(receipt.edit_attempt == (edit && i != WRONG_OWNER && i != WRONG_TOOL && i != NO_GRANT ? 2u : 0u));
+        CHECK(receipt.edit_attempt == (edit && classified_run && i != WRONG_TOOL ? 2u : 0u));
         row.data.observation.model_request_id = 1;
         row.data.observation.action_id = 1;
         row.data.observation.status = i == SUCCESS ? MU_ACTION_OK : MU_ACTION_ERROR;
         row.data.observation.output = (mu_bytes_t){(const unsigned char *)"process_exit",12};
         e = (mu_journal_entry_t){.phase=MU_JOURNAL_OBSERVED, .first=3, .records={&row,1}};
         if (i != STALE && i != LATE) *claim = i == REQUEST ? 3 : 2;
-        if (i == BOTH) receipt.confined_request = 2;
+        if (i == BOTH) {
+            if (isolated && process) receipt.missing_request = 2;
+            else receipt.confined_request = 2;
+        }
         if (i == MULTIPLE) receipt.checked_request = receipt.conflict_request = 2;
         if (i == CROSS_CLAIM) {
             *claim = 0;
-            if (edit) receipt.checked_request = 2;
+            if (isolated && edit) receipt.confined_request = 2;
+            else if (edit) receipt.checked_request = 2;
             else receipt.conflict_request = 2;
         }
         if (i != MISSING) CHECK(!actual.write(actual.context, &e));
         CHECK(receipt.uncertain);
         if (i == LATE) *claim = 2;
+        /* Even two otherwise valid edit proofs are not interchangeable
+         * between observation and publication. */
+        if (i == SWAP) {
+            *claim = 0;
+            if (edit && !absent) receipt.missing_request = 2;
+            else receipt.conflict_request = 2;
+        }
         e.phase = MU_JOURNAL_PUBLISHED;
         if (i == PAYLOAD) --row.data.observation.output.size;
         if (i == PROPOSAL) ++row.data.observation.action_id;
@@ -474,7 +567,11 @@ static void test_failure_receipt(mu_store_effect_t tool)
             CHECK(saved.kind == MU_RECORD_OBSERVATION && saved.data.observation.status == MU_ACTION_ERROR &&
                   saved.data.observation.output.size == 12 && !memcmp(saved.data.observation.output.data, "process_exit", 12));
             CHECK(!mu_store_close(s));
-            check_handoff(dir, run_id, edit);
+            if (classified && !isolated) check_handoff(dir, run_id, tool, absent);
+            else {
+                CHECK(!mu_store_open(dir, NULL, 0, &s) && !mu_store_pending(s, &pending) && !pending.run);
+                CHECK(!mu_store_close(s));
+            }
             CHECK(!unlink(file) && !rmdir(dir));
             continue;
         }
@@ -664,11 +761,16 @@ int main(void)
     CHECK(snprintf(counter, sizeof(counter), "%s/counter", workspace) > 0);
     test_access(); test_crashes(); test_failures(); test_readers(); test_disk_failures(); test_quota();
     test_task_receipt();
+    test_disposable_continuation();
     test_failed_read(1, 0); test_failed_read(1, 1);
     test_failed_read(0, 0); test_failed_read(0, 1);
-    test_failure_receipt(MU_STORE_EFFECT);
-    test_failure_receipt(MU_STORE_CHECK);
-    test_failure_receipt(MU_STORE_EDIT);
+    test_failure_receipt(MU_RECEIPT_EFFECT, 0, 0);
+    test_failure_receipt(MU_RECEIPT_CHECK, 0, 0);
+    test_failure_receipt(MU_RECEIPT_EDIT, 0, 0);
+    test_failure_receipt(MU_RECEIPT_EDIT, 0, 1);
+    test_failure_receipt(MU_RECEIPT_PROCESS, 1, 0);
+    test_failure_receipt(MU_RECEIPT_EDIT, 1, 0);
+    test_failure_receipt(MU_RECEIPT_EDIT, 1, 1);
     CHECK(sqlite3_open(database, &db) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
     CHECK(mu_store_open(directory, NULL, 0, &s));

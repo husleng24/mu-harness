@@ -254,7 +254,10 @@ new file mode 100644
 
 
 BUILD = ('build-clean', 'build-edit', 'build-drift', 'build-binary', 'build-missing',
-         'build-total', 'build-text', 'build-oversize')
+         'build-total', 'build-text', 'build-oversize', 'build-auto-skip', 'build-auto-pass',
+         'build-auto-fail', 'build-auto-link', 'build-auto-blob', 'build-auto-case', 'build-auto-binary',
+         'build-auto-skip-source', 'build-auto-skip-work', 'build-auto-skip-extra',
+         'build-auto-scratch-link', 'build-auto-scratch-replaced')
 
 
 def build_case(exe, group, slot, case, src, dst):
@@ -272,7 +275,20 @@ def build_case(exe, group, slot, case, src, dst):
     (dst/'review').write_bytes(approved)
     sp.run([exe, case, group, work, src, dst], check=True)
     assert (src/'blob').read_bytes() == blob + (b'x' if case == 'build-drift' else b'')
-    assert (src/'input').read_bytes() == b'start\n'
+    assert (src/'input').read_bytes() == (b'start\nlater' if case == 'build-auto-skip-source' else b'start\n')
+    if case.startswith('build-auto-'):
+        ran = case in ('build-auto-pass', 'build-auto-fail')
+        assert (work/'check/ran').is_file() == ran
+        if ran:
+            assert not list((work/'scratch').iterdir())
+        elif case == 'build-auto-scratch-replaced':
+            assert (work/'original/build/result').read_bytes() == b'original\n'
+            assert (work/'scratch/result').read_bytes() == b'replacement'
+            assert not list((work/'frozen').iterdir())
+        else:
+            assert (work/'scratch/build/result').read_bytes() == b'original\n'
+            if case == 'build-auto-scratch-link':
+                assert (work/'scratch/alias').samefile(work/'workspace/new/file')
     if case in ('build-clean', 'build-edit', 'build-drift'):
         for sub in ('workspace', 'frozen'):
             assert (work/sub/'blob').read_bytes() == blob
@@ -281,6 +297,21 @@ def build_case(exe, group, slot, case, src, dst):
     patch = dst/'changes.patch'
     if case == 'build-edit':
         assert patch.read_bytes() == approved
+    elif case in ('build-auto-skip', 'build-auto-pass', 'build-auto-fail'):
+        other = src.parent/'other'
+        shutil.copytree(src, other)
+        sp.run(['git', 'apply', '--check', patch], cwd=other, check=True)
+        sp.run(['git', 'apply', patch], cwd=other, check=True)
+        assert not (other/'input').exists() and not (other/'empty/0').exists()
+        assert (other/'empty/1').is_file()
+        assert (other/'new/file').read_bytes() == b'start\n'
+        assert (other/'another').read_bytes() == b''
+        if case == 'build-auto-skip':
+            assert not list((work/'frozen').iterdir())
+        for name in ('another', 'new/file', 'blob'):
+            assert (other/name).read_bytes() == (work/'workspace'/name).read_bytes()
+            if case != 'build-auto-skip':
+                assert (other/name).read_bytes() == (work/'frozen'/name).read_bytes()
     else:
         assert not patch.exists()
     shutil.rmtree(work)
@@ -353,6 +384,9 @@ def run_case(exe, group, slot, case):
             journal.mkdir(mode=0o700)
             args.append(journal)
         sp.run(args, check=True)
+        if case == 'controls':
+            # Neither an unsettled launcher nor cancellation permits deletion.
+            assert (work/'scratch/tag').read_bytes() == b'X\n'
         if case in RECORDED:
             import json
             import sqlite3

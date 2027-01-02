@@ -86,7 +86,12 @@ const char *mu_target_open(mu_env_t *env, mu_target_t *t, const char *path,
     t->inspected = mu_local_inspect(t->parent, t->leaf);
     if (t->inspected == MU_FILE_CLOSE_FAILED) t->result.cleanup_error = "file_close";
     if (t->inspected < 0) {
-        if (errno != ENOENT || !allow_create) goto done;
+        if (t->inspected != -1 || errno != ENOENT) goto done;
+        if (!allow_create) {
+            t->missing = 1;
+            error = "target_missing";
+            goto done;
+        }
     } else {
         t->exists = 1;
         if (!allow_replace) { error = "already_exists"; goto done; }

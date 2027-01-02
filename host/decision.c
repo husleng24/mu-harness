@@ -15,6 +15,13 @@ typedef struct {
     size_t size;
 } display_t;
 
+/* Historical access is independent of version matching. An observation
+ * need not prove its inputs are still current to describe what was read. */
+typedef struct retained {
+    size_t record;
+    const struct retained *older;
+} retained_t;
+
 typedef struct mu_decision_state {
     mu_bytes_t key, input;
     display_t full_value, excerpt;
@@ -26,6 +33,7 @@ typedef struct mu_decision_state {
         const mu_decision_evidence_t *attempt;  /* input.size != 0 */
     } block;
     result_t last;
+    const retained_t *retained;
 } state_t;
 
 static int equal(mu_bytes_t a, mu_bytes_t b)
@@ -110,7 +118,7 @@ static int update_attempt(yyjson_alc *pool, state_t *s, const mu_fact_t *f, size
 }
 
 static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fact_t *f,
-                  size_t i, size_t display_limit)
+                  size_t i, size_t display_limit, int retain)
 {
     size_t j;
     state_t *s;
@@ -134,6 +142,13 @@ static int update(yyjson_alc *pool, state_t *states, size_t *count, const mu_fac
     if (s->input.size) s->block.attempt = NULL;
     else s->block.revoked = 0;
     if (f->kind == MU_FACT_INPUT) return 1;
+
+    if (retain) {
+        retained_t *entry = pool->malloc(pool->ctx, sizeof(*entry));
+        if (!entry) return 0;
+        *entry = (retained_t){i, s->retained};
+        s->retained = entry;
+    }
 
     /* A subsequent INPUT can return to a previously tested version. Retain
      * the already copied spans only when switching between known versions.
@@ -180,8 +195,8 @@ static int update_sources(yyjson_mut_doc *d, yyjson_mut_val **map, const mu_fact
     return 1;
 }
 
-/* Only expose named observations, never proposals, superseded results or an
- * entire journal range. A non-NULL reference can point to a zero-byte output. */
+/* Only expose named observations, never proposals or an entire
+ * journal range. A non-NULL reference can point to a zero-byte output. */
 static int reference(struct mu_decision_snapshot *view, const mu_record_t *records,
                      yyjson_mut_val *row, const char *name, size_t i)
 {
@@ -230,6 +245,30 @@ static mu_decision_evidence_t select_result(const state_t *s, mu_evidence_time_t
     return (mu_decision_evidence_t){.kind = MU_EVIDENCE_CHANGED, .record = s->input_record};
 }
 
+/* Only the final fold may publish references. Keep one key and an ordered
+ * list of observation IDs, sharing identical bytes across consecutive reads. */
+static int history(struct mu_decision_snapshot *view, const mu_record_t *records,
+                   const state_t *s, yyjson_mut_val *row)
+{
+    const retained_t *entry = s->retained;
+    yyjson_mut_doc *d = view->writer.doc;
+    yyjson_mut_val *ids;
+    size_t next = s->last.record;
+    if (entry && entry->record == next) entry = entry->older;
+    if (!entry) return 1;
+    ids = yyjson_mut_arr(d);
+    if (!ids || !yyjson_mut_obj_add_val(d, row, "prior_records", ids)) return 0;
+    for (; entry; entry = entry->older) {
+        size_t i = entry->record;
+        mu_bytes_t output = records[i].data.observation.output;
+        if (!yyjson_mut_arr_prepend(ids, yyjson_mut_uint(d, (uint64_t)i))) return 0;
+        if (equal(output, view->references[next])) view->references[i] = view->references[next];
+        else if (!copy(&view->writer.allocator, output, &view->references[i])) return 0;
+        next = i;
+    }
+    return 1;
+}
+
 static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
                  const state_t *s, yyjson_mut_val *rows)
 {
@@ -242,7 +281,7 @@ static int state(struct mu_decision_snapshot *view, const mu_record_t *records,
         match.record == last->record ? "match" : "changed";
     if (!row || !field(d, row, "key", s->key) || !field(d, row, "last", last->value) ||
         !yyjson_mut_obj_add_str(d, row, "applicability", applies) ||
-        !reference(view, records, row, "record", last->record) ||
+        !reference(view, records, row, "record", last->record) || !history(view, records, s, row) ||
         !reference(view, records, row, "input_record", s->input_record) ||
         !reference(view, records, row, "revoked_record", revoked)) return 0;
     /* Applicability still describes last. Expose only the newest different
@@ -416,7 +455,7 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         !mu_json_writer_open(&view->writer, c->json_workspace_bytes)) return MU_SESSION_RESOURCE;
     d = view->writer.doc;
     root = yyjson_mut_obj(d); events = yyjson_mut_arr(d); rows = yyjson_mut_arr(d);
-    view->historical = mode == MU_MEMORY_CHECKPOINT;
+    view->historical = mode == MU_MEMORY_CHECKPOINT || mode == MU_MEMORY_NATIVE;
     view->revision = n;
     view->references = pool->malloc(pool->ctx, n * sizeof(*view->references));
     states = pool->malloc(pool->ctx, (n/2) * sizeof(*states));
@@ -441,7 +480,8 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
         a = &records[action++].data.action;
         rc = memory->describe(memory->context, a, &records[i], &f);
         if (rc == MU_STORAGE_TOO_SMALL || rc == MU_SIZE_OVERFLOW) return MU_SESSION_RESOURCE;
-        if (rc != MU_OK || !valid(&f, records[i].data.observation.status)) return MU_SESSION_POLICY;
+        if (rc != MU_OK || !valid(&f, records[i].data.observation.status) ||
+            (mode == MU_MEMORY_NATIVE && f.retain_history && f.kind != MU_FACT_RESULT)) return MU_SESSION_POLICY;
         if (f.source_count && !update_sources(d, &sources, &f, i, cut)) return MU_SESSION_RESOURCE;
         if (f.kind == MU_FACT_OMIT) continue;
         /* A frozen view cannot track changes in validity or revocation. */
@@ -454,7 +494,8 @@ mu_session_error_t mu_decision_build(struct mu_decision_snapshot *view,
             if (i < cut && !event(view, records, a, i, &f, events)) return MU_SESSION_RESOURCE;
             if (!f.key.size || !have_inputs) continue;
         }
-        if (!update(pool, states, &count, &f, i, i < cut ? detail : 0)) {
+        if (!update(pool, states, &count, &f, i, i < cut ? detail : 0,
+                    mode == MU_MEMORY_NATIVE && i < cut && f.retain_history)) {
             return MU_SESSION_RESOURCE;
         }
     }

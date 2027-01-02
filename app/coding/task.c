@@ -14,7 +14,6 @@ struct mu_task {
     mu_host_storage_t storage;
     mu_task_context_t context;
     mu_local_selection_t local;
-    mu_memory_policy_t policy;
     mu_rule_view_t rules;
     mu_tool_adapter_t tools;
     mu_model_adapter_t model;
@@ -158,7 +157,8 @@ const char *mu_task_turn_policy(mu_turn_input_t first, int executing_plan)
 const char *mu_task_policy(const mu_memory_options_t *memory)
 {
     if (!memory) return TASK_POLICY ANSWER_POLICY;
-    if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT) return RUN_POLICY
+    if (memory->mode == MU_MEMORY_DECISION || memory->mode == MU_MEMORY_CHECKPOINT ||
+        memory->mode == MU_MEMORY_CAPACITY || memory->mode == MU_MEMORY_NATIVE) return RUN_POLICY
         " mu_decision records observations at source_revision, including directory_rules by path in sources. "
         "Later updates prevail. Unknown applicability means unverified. "
         "Use read_evidence for missing historical details.";
@@ -204,13 +204,15 @@ void mu_task_storage_close(mu_host_storage_t *storage)
     free(storage->bytes);
     *storage = (mu_host_storage_t){0};
 }
-static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, size_t blocks)
+static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, size_t blocks, int native)
 {
     if (mu_storage_size(kernel, &storage->kernel_size) != MU_OK) return 0;
     storage->kernel = malloc(storage->kernel_size);
     storage->record_capacity = blocks * MU_TASK_RECORDS;
     storage->records = calloc(storage->record_capacity, sizeof(*storage->records));
-    storage->byte_capacity = blocks * MU_TASK_BYTES;
+    /* A few batches of large observations can fill a byte block long
+     * before its record slots. Bound the native payload independently. */
+    storage->byte_capacity = native ? MU_TASK_HISTORY_MAX : blocks * MU_TASK_BYTES;
     storage->bytes = malloc(storage->byte_capacity);
     if (storage->kernel && storage->records && storage->bytes) return 1;
     mu_task_storage_close(storage);
@@ -218,7 +220,7 @@ static int storage_init(mu_host_storage_t *storage, const mu_config_t *kernel, s
 }
 int mu_task_storage_init(mu_host_storage_t *storage, const mu_config_t *kernel)
 {
-    return storage_init(storage, kernel, 1);
+    return storage_init(storage, kernel, 1, 0);
 }
 static mu_context_result_t prepare_task(const mu_task_options_t *options, mu_turn_input_t turn,
     const mu_host_config_t *config, mu_task_t **task, const char **error)
@@ -295,6 +297,7 @@ static mu_context_result_t open_view(mu_task_t *t, mu_task_t **out, const char *
     }
     s->env = mu_env_open(&(mu_env_config_t){
         .workspace=s->workspace, .identity=s->expected, .write=t->scope.write,
+        .work_deadline_ms=t->scope.work_deadline_ms,
         .timeout_ms=t->scope.exec ? s->process_timeout_ms : 0,
         .logs=t->scope.jobs, .stage=s->stage, .runtime=s->runtime, .check_fd=s->check_fd});
     if (!s->env) goto failed;
@@ -335,12 +338,35 @@ mu_context_result_t mu_task_open_bound(const mu_task_options_t *options,
     rc = prepare_task(options, turn, config, &t, error);
     if (rc != MU_CONTEXT_OK) return rc;
     rc = MU_CONTEXT_ERROR;
+    if (options->receipt && options->receipt->native && t->local.runtime &&
+        !mu_task_context_add(&t->context, "repository",
+            "{\"workspace\":\"/workspace\",\"persistent_build_directory\":\"/scratch\","
+            "\"approval\":\"Host handles in-scope approvals for this task. No separate user approval required.\"}")) {
+        *error = "Cannot attach repository context";
+        goto failed;
+    }
     if (memory) {
         t->local.private_history = mu_local_decision_reader(memory);
         t->scope.evidence = &t->local.private_history;
     }
+    /* A foreground timeout can end the run's ability to make changes.
+     * Expose the actual limit before the first choice of command. */
+    if (options->receipt && options->receipt->native && t->scope.exec && !t->local.check_fd) {
+        char limits[256];
+        int n = snprintf(limits, sizeof(limits),
+            "{\"timeout_ms\":%llu,\"on_timeout\":\"%s\"}",
+            (unsigned long long)t->local.process_timeout_ms, t->local.runtime ?
+            "Command failed. Files may have changed. Further commands require repository_settled=true." :
+            "Effects unknown. Further commands and writes blocked in this run.");
+        if (n < 0 || (size_t)n >= sizeof(limits) ||
+            !mu_task_context_add(&t->context, "bash_limits", limits)) {
+            *error = "Cannot attach command limits";
+            goto failed;
+        }
+    }
     if (!storage_init(&t->storage, &config->kernel,
-                      t->scope.evidence ? history_blocks(config->kernel.max_steps) : 1)) {
+                      t->scope.evidence ? history_blocks(config->kernel.max_steps) : 1,
+                      options->receipt && options->receipt->native)) {
         *error = "Cannot allocate bounded task storage";
         goto failed;
     }
@@ -451,30 +477,19 @@ static int rule_shown(const void *context, size_t model, const char *path, const
     return mu_decision_source_visible(context, model, name, body);
 }
 
-/* Observe the selected raw suffix without retaining record pointers or
- * counting groups again. An invalid plan never reaches an action. */
-static mu_result_t select_context(void *context, const mu_context_t *source, size_t first, mu_memory_plan_t *plan)
-{
-    mu_task_t *task = context;
-    mu_memory_policy_t *policy = &task->policy;
-    mu_result_t rc = policy->plan(policy->configuration, source, first, plan);
-    if (rc == MU_OK) {
-        size_t cut = plan->first_record;
-        /* Adaptive carries every output in mu_progress unless an auxiliary
-         * result replaces it below. Keep preserves that representation. */
-        if (plan->mode != MU_MEMORY_KEEP) task->rules.complete_prefix = plan->mode == MU_MEMORY_ADAPTIVE;
-        task->rules.first_model = cut && cut < source->count ? source->records[cut].request_id : SIZE_MAX;
-    }
-    return rc;
-}
+typedef struct {
+    mu_rule_view_t *rules;
+    const mu_session_config_t *caller;
+} selection_t;
 
-static mu_result_t finish_summary(void *context, const mu_context_t *source, const mu_memory_plan_t *plan,
-                                  mu_bytes_t candidate, mu_bytes_t *summary)
+/* Directory-rule visibility and the caller's observer must both see the
+ * final selection, including the cut chosen after native measurement. */
+static void select_context(void *context, size_t first_model, int full_prefix)
 {
-    mu_task_t *task = context;
-    mu_memory_policy_t *policy = &task->policy;
-    task->rules.complete_prefix = 0;
-    return policy->finish(policy->configuration, source, plan, candidate, summary);
+    selection_t *s = context;
+    s->rules->first_model = first_model;
+    s->rules->complete_prefix = full_prefix;
+    if (s->caller->selected) s->caller->selected(s->caller->selection_context, first_model, full_prefix);
 }
 
 mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
@@ -482,6 +497,7 @@ mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
 {
     mu_result_t rc;
     mu_session_config_t run;
+    selection_t selection = {&task->rules, config};
     if (task->used || !task->storage.kernel || task->settlement) return MU_INVALID_STATE;
     if (!config || !model || !result || !same_policy(&task->config, &config->host)) return MU_INVALID_ARGUMENT;
     if (task->local.private_history.read && (config->decision != task->local.private_history.context ||
@@ -490,8 +506,8 @@ mu_result_t mu_task_run(mu_task_t *task, const mu_session_config_t *config,
     run.host = task->config;
     run.host.journal = config->host.journal;
     if (run.policy.plan) {
-        task->policy = run.policy;
-        run.policy = (mu_memory_policy_t){task, select_context, task->policy.finish ? finish_summary : NULL};
+        run.selected = select_context;
+        run.selection_context = &selection;
         task->rules = (mu_rule_view_t){.first_model = SIZE_MAX, .context = run.decision, .shown = rule_shown};
         task->local.rule_view = &task->rules;
     }

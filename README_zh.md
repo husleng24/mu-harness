@@ -88,6 +88,8 @@ workspace=$(mktemp -d)
 
 在预装后端的 Linux 客机或装有离线客机镜像的 macOS 上，可用 `mu run --runtime restricted` 或 `mu tui --runtime restricted` 启动[一次性仓库任务](docs/restricted.md)，检查核验结果并单独批准补丁导出。
 
+单任务默认使用 Decision。DeepSeek Flash 可用 `--memory native` 启用[原生上下文](docs/native-chat.md)。需要在独立副本中开发并单独验收时，参阅[隔离执行](docs/isolated.md)。
+
 macOS 小型单文件任务可用 `mu run --isolated-output NAME` 在私有候选区执行，只允许写指定文件。可选的 `--deliver-new` 另行确认并复核交付文件。[实验模式](docs/cli.md#受限单文件任务)禁止联网和派生进程，不提供内存总量上限。
 
 ### 继续之前的会话

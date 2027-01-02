@@ -15,6 +15,14 @@ typedef struct {
 const char *mu_env_collect(mu_env_t *env, const char *const *argv,
                                    const mu_cancel_t *cancel, mu_capture_t *capture);
 int mu_workspace_root(const char *workspace, const mu_workspace_id_t *expected, mu_workspace_id_t *opened);
+/** Visit each directory before descending and each regular, single-link
+ * file in a private tree. The callback borrows a root-relative path and
+ * st_mode for the call only. Return zero to abort (including when a depth
+ * or entry budget would be exceeded). Do not mutate the tree during a
+ * visit. Return nonzero only after a complete walk with successful cleanup.
+ * No exclusion rules. A NULL id accepts the current root identity. */
+typedef int (*mu_workspace_visit_fn)(void *context, const char *path, mode_t mode);
+int mu_workspace_visit(const char *root, const mu_workspace_id_t *id, mu_workspace_visit_fn visit, void *context);
 /* A private copy must contain exactly the distinct listed files (0600,
  * single links) and their ancestors. No hidden-name or discovery exclusions.
  * Return nonzero on a complete match; count zero requires an empty tree. */

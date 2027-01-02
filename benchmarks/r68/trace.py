@@ -60,11 +60,13 @@ def _call(c, model, action, record, next_turn):
     vote, op, obs = c['approved'], c['operation'], c['observation']
     status, rejected, category = c['status'], c['rejection'], c['category']
     check(category in ('read', 'command', 'edit', 'other'))
-    check(op in (None, 'read', 'effect', 'checked') and (vote is None or type(vote) is bool))
+    check(op in (None, 'read', 'effect', 'checked', 'conflict', 'missing') and (vote is None or type(vote) is bool))
     check((vote is None) == (c['vote_ns'] is None) == (c['before_sha256'] is None))
     check((c['result_ns'] is None) == (c['after_sha256'] is None))
     if op:
         check(vote is not False and not rejected and status != 'denied')
+        if op in ('conflict', 'missing'):
+            check(category == 'edit' and status == 'error' and rejected is None)
         if category != 'other':
             check((op == 'read') == (category == 'read'))
     if vote is False:
@@ -90,7 +92,7 @@ def _call(c, model, action, record, next_turn):
         check(next_turn and next_turn['input_sha256'] and v.integer(c['shown_request']) == next_turn['model'] and obs)
     if c['after_sha256'] is not None:
         check(vote is not None)
-        if not op or category == 'read' or code is not None:
+        if not op or category == 'read' or code is not None or op in ('conflict', 'missing'):
             check(c['before_sha256'] == c['after_sha256'])
 
 
@@ -267,7 +269,7 @@ def _replay(t):
                 check(revision is None or before == revision)
                 revision = before
             previous = revision
-            if op in ('effect', 'checked'):
+            if op in ('effect', 'checked', 'conflict', 'missing'):
                 revision = after
                 if not before or not after:
                     incomplete = True

@@ -30,6 +30,7 @@ typedef struct {
      * Copy the delta before returning. Never use it to authorize work. */
     void (*preview)(void *context, size_t request_id, mu_bytes_t delta);
     void *preview_context; /**< Borrowed until close when preview is set. */
+    int native; /**< Use the measured Flash one-shot protocol. */
 } mu_provider_options_t;
 /** Credential-free transport diagnostics; not task-success evidence. */
 typedef struct {

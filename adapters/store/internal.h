@@ -15,9 +15,10 @@ struct mu_store {
     int (*is_reader)(mu_bytes_t);
     size_t run, generation, blocked_request, pages;
     int multi, disposable, quota, pack_users;
-    mu_store_effect_t (*classify)(mu_bytes_t);
-    mu_store_effect_t eligible;
+    mu_receipt_effect_t (*classify)(mu_bytes_t);
+    mu_receipt_effect_t eligible;
     size_t eligible_request;
+    const char *observed_failure; /* Static proof kind held through exact publication. */
     int receipts;
     mu_receipt_t *receipt;
     size_t task;

@@ -1435,7 +1435,7 @@ submit:
                 const char *policy = runtime.plan ? mu_task_plan_policy() :
                     mu_task_turn_policy(input, runtime.approved != NULL);
                 mu_provider_options_t selection = {options->provider, options->model, policy,
-                    runtime.requests, (uint32_t)options->max_tokens, options->effort, mu_tui_stream_append, &ui->channel};
+                    runtime.requests, (uint32_t)options->max_tokens, options->effort, mu_tui_stream_append, &ui->channel, 0};
                 ui->channel.provider = mu_provider_open(&selection, &model, &error);
                 if (!ui->channel.provider) { message = error; error = NULL; continue; }
                 ui->channel.report = mu_provider_report;

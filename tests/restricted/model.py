@@ -7,7 +7,7 @@ from pathlib import Path
 
 MIXED = ("set -e; printf 'updated\\n' >> a; printf 'updated' > b; "
          "mv from to; rm remove; : > added; printf 'changed\\n'")
-CHECK = "cc -Werror main.c -o /scratch/demo && /scratch/demo"
+CHECK = "test ! -e /proc && test ! -e /dev/ptmx && cc -Werror main.c -o /scratch/demo && /scratch/demo"
 
 
 def action(name, **args):

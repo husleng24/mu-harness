@@ -8,6 +8,7 @@
 typedef struct {
     char path[MU_WORKSPACE_PATH_CAP], *leaf;
     int parent, inspected, fd, exists;
+    int missing; /* A required leaf was absent at inspection, before any publication. */
     struct stat before;
     char *old;
     size_t size;

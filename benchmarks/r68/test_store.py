@@ -24,12 +24,24 @@ def fingerprint(data):
     return v.object_digest(dict(requests=requests, replies=replies, votes=votes, final=v.sha(output)))
 
 
-def run(peer, work, db, enabled):
+def run(peer, work, db, enabled, conflict=None):
     task = 'Replace the pending line after reading the file.'
     target = work/'user-content'
-    target.write_bytes(b'user line\npending\n')
+    prefix = b'user pending line\n' if conflict == 'multiple_matches' else b'user line\n'
+    target.write_bytes(prefix + (b'Pending\n' if conflict == 'no_match' else b'pending\n'))
     initial = v.sha(target.read_bytes())
     events, sent, received, votes = [], [], [], []
+
+    def edit(old='pending', new='ok'):
+        return dict(path=target.name, edits=[dict(old_text=old, new_text=new)])
+
+    first = edit()
+    if conflict == 'target_missing':
+        first['path'] = 'absent'
+    if conflict == 'overlapping_edits':
+        first['edits'].append(dict(old_text='ending', new_text='done'))
+    repairs = {'no_match': edit('Pending'), 'multiple_matches': edit('\npending', '\nok'),
+               'overlapping_edits': edit(), 'target_missing': edit()}
 
     def emit(kind, **fields):
         if enabled:
@@ -48,9 +60,14 @@ def run(peer, work, db, enabled):
             observed = v.parse(last['content'])
             if last['role'] == 'user':
                 observed = observed['records'][-1]
-            if observed['status'] == 'denied' or (observed['status'] == 'ok' and
+            if observed['status'] == 'error':
+                failure = v.parse(observed['output'])
+                if failure['error'] != conflict or v.sha(target.read_bytes()) != initial:
+                    raise AssertionError(f'unexpected edit failure or workspace change: {failure["error"]}')
+                text = propose('apply_edits', repairs[failure['error']])
+            elif observed['status'] == 'denied' or (observed['status'] == 'ok' and
                     v.parse(observed['output']).get('content') == target.read_text()):
-                text = propose('apply_edits', dict(path=target.name, edits=[dict(old_text='pending', new_text='ok')]))
+                text = propose('apply_edits', first)
             elif observed['status'] == 'ok' and v.parse(observed['output']).get('applied'):
                 text = 'edited'
             else:
@@ -61,9 +78,9 @@ def run(peer, work, db, enabled):
         return dict(text=text), None
 
     def authorize(review):
-        # The first vote denies. Only the second bounded fixture edit can run.
-        allow = (review['turn'] == 3 and review['name'] == 'apply_edits' and
-                 review['args'] == dict(path=target.name, edits=[dict(old_text='pending', new_text='ok')]))
+        # The original control denies the first request. Conflict cases approve both edits.
+        expected = {2: first if conflict else None, 3: repairs.get(conflict, first)}
+        allow = review['name'] == 'apply_edits' and review['args'] == expected[review['turn']]
         votes.append((review, allow))
         if enabled:
             emit('vote', request=review['request'], model=review['model'], action=review['action'],
@@ -89,11 +106,11 @@ class Store(unittest.TestCase):
             self.skipTest('run this test with the local decision_peer')
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
-        work = root/'work'
-        work.mkdir()
-        self.baseline, _ = run(PEER, work, root/'without', False)
-        self.captured, self.args = run(PEER, work, root/'with', True)
+        self.root = Path(tmp.name).resolve()
+        self.work = self.root/'work'
+        self.work.mkdir()
+        self.baseline, _ = run(PEER, self.work, self.root/'without', False)
+        self.captured, self.args = run(PEER, self.work, self.root/'with', True)
 
     def test_real_unmodified_host_and_redacted_projection(self):
         self.assertEqual(self.baseline, self.captured)
@@ -130,6 +147,68 @@ class Store(unittest.TestCase):
         self.assertFalse(out['complete_capture'])
         self.assertEqual(out['first']['feedback']['state'], 'unknown')
         self.assertIsNone(out['first_change'])
+
+    def test_native_conflict_then_repair(self):
+        for conflict in ('no_match', 'multiple_matches', 'overlapping_edits', 'target_missing'):
+            with self.subTest(conflict=conflict):
+                (_, _, votes, output), args = run(PEER, self.work, self.root/conflict, True, conflict)
+                prefix = b'user pending line\n' if conflict == 'multiple_matches' else b'user line\n'
+                self.assertEqual(output, prefix + b'ok\n')
+                self.assertEqual([allowed for _, allowed in votes], [True, True])
+                trace = capture(**args)
+                failed = trace['turns'][1]['calls'][0]
+                operation = 'missing' if conflict == 'target_missing' else 'conflict'
+                self.assertEqual((failed['operation'], failed['status'], failed['shown_request']),
+                                 (operation, 'error', 5))
+                self.assertFalse((self.work/'absent').exists())
+                self.assertEqual(failed['before_sha256'], failed['after_sha256'])
+                out = analyze(trace)
+                self.assertTrue(out['complete_capture'])
+                self.assertEqual((out['edit_attempts'], out['edit_executions']), (2, 2))
+                self.assertEqual((out['first']['edit_executed']['request'], out['first_change']), (4, 6))
+                self.assertEqual(out['final_sha256'], v.sha(output))
+                self.assertEqual(out['stop'], 'not_retested')
+
+    def test_missing_target_requires_a_distinct_clean_receipt(self):
+        _, args = run(PEER, self.work, self.root/'missing', True, 'target_missing')
+        args['events'] = args['events'][:1]
+        self.assertFalse(analyze(capture(**args))['complete_capture'])
+        with closing(sqlite3.connect(args['db'], isolation_level=None)) as db:
+            (raw,), = db.execute("SELECT body FROM records WHERE request=4 AND kind='observation'")
+            body = v.parse(raw)
+            update = "UPDATE records SET body=? WHERE request=4 AND kind='observation'"
+            for key, value in (('error', 'target_type_or_permissions'), ('applied', None),
+                               ('cleanup_pending', True), ('cleanup_error', 'directory_close'),
+                               ('error', 'no_match'), ('edit_index', 1), ('change', {})):
+                with self.subTest(key=key, value=value):
+                    db.execute(update, (v.canonical(body | {key: value}),))
+                    self.assertRaises(ValueError, capture, **args)
+            db.execute(update, (raw,))
+            db.execute("UPDATE attempts SET kind='conflict' WHERE request=4")
+            self.assertRaises(ValueError, capture, **args)
+
+    def test_conflict_requires_native_failure_receipt(self):
+        _, args = run(PEER, self.work, self.root/'conflict', True, 'no_match')
+        # Omit the wire to isolate Store validation from the next request's copy.
+        args['events'] = args['events'][:1]
+        self.assertFalse(analyze(capture(**args))['complete_capture'])
+        with closing(sqlite3.connect(args['db'], isolation_level=None)) as db:
+            (raw,), = db.execute("SELECT body FROM records WHERE request=4 AND kind='observation'")
+            body = v.parse(raw)
+            update = "UPDATE records SET body=? WHERE request=4 AND kind='observation'"
+            for key, value in (('error', 'target_type_or_permissions'), ('applied', True),
+                               ('cleanup_pending', True), ('cleanup_error', 'close'),
+                               ('error', 'overlapping_edits'), ('change', {}), ('durability_confirmed', True),
+                               ('edit_index', 0), ('edit_index', 2)):
+                with self.subTest(key=key, value=value):
+                    db.execute(update, (v.canonical(body | {key: value}),))
+                    self.assertRaises(ValueError, capture, **args)
+            db.execute(update, (raw,))
+            db.execute("UPDATE attempts SET reviewed=1 WHERE request=4")
+            self.assertRaises(ValueError, capture, **args)
+            db.execute("UPDATE attempts SET reviewed=0 WHERE request=4")
+            db.execute("UPDATE records SET name='write_file' WHERE request=3 AND kind='proposal'")
+            self.assertRaises(ValueError, capture, **args)
 
     def test_swapped_vote_wire_and_store(self):
         for kind, key, value in (('vote', 'action', 2), ('vote', 'tool', 'write_file'),

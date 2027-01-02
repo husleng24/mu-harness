@@ -19,6 +19,7 @@ struct mu_env {
     char pending_name[64];
     mu_stage_t *stage;
     mu_runtime_t *runtime;
+    const uint64_t *work_deadline_ms;
     mu_process_t process;
     mu_jobs_t *logs;
 };

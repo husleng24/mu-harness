@@ -3,6 +3,7 @@
 #define _FILE_OFFSET_BITS 64
 #include "shared/mutation.h"
 #include "local_internal.h"
+#include "versions.h"
 #include "shared/json.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -45,7 +46,7 @@ typedef struct version {
 
 struct mu_files {
     mu_env_t *env;
-    int track_versions, versions_recycled;
+    int track_versions, versions_recycled, native;
     const char *only_output; /* Borrow the selected candidate name through close. */
     review_t review;
     version_t *versions, *candidate;
@@ -242,7 +243,7 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     unsigned char *content = (unsigned char *)r->output;
     size_t used, limit, length, encoded_size, pool_size;
     const char *cleanup = "none";
-    char size_field[64] = "";
+    char size_field[64] = "", digest[65];
     read_failure_t failure = {"read_arguments", "Cannot parse read_file arguments."};
     void *memory = NULL;
     yyjson_alc allocator;
@@ -320,6 +321,8 @@ int mu_files_read(reader_t *r, const mu_request_t *request, const mu_cancel_t *c
     if (!yyjson_mut_obj_add_str(doc, root, "path", range.path) ||
         !yyjson_mut_obj_add_uint(doc, root, "offset", range.offset) ||
         !yyjson_mut_obj_add_uint(doc, root, "bytes", length) ||
+        (r->native && (mu_file_digest(content, length, digest) ||
+         !yyjson_mut_obj_add_str(doc, root, "range_sha256", digest))) ||
         !yyjson_mut_obj_add_bool(doc, root, "more", used > length) ||
         !yyjson_mut_obj_add_strn(doc, root, "content", (const char *)content, length) ||
         (used > length && !yyjson_mut_obj_add_uint(doc, root, "next_offset", range.offset + length))) goto done;
@@ -415,10 +418,11 @@ int mu_files_validate(const mu_files_t *files, const mu_action_t *action, mu_loc
     return valid ? 0 : 1;
 }
 
-void mu_files_bind(mu_files_t *files, mu_env_t *env, int write, const char *only_output)
+void mu_files_bind(mu_files_t *files, mu_env_t *env, int write, const char *only_output, int native)
 {
     files->env = env;
     files->track_versions = write;
+    files->native = native;
     files->only_output = only_output;
 }
 
@@ -548,7 +552,7 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
     mu_target_t target = {.parent=-1, .fd=-1, .inspected=-1};
     mu_replacement_t result;
     char *old, *next = NULL, *change = NULL;
-    char feedback[96] = "";
+    char feedback[96] = "", before[65], after[65];
     const char *error = "invalid_arguments";
     int exists, n;
     size_t old_size, new_size = 0, conflict = 0;
@@ -585,8 +589,15 @@ static int mutate(mu_files_t *files, mu_local_operation_t operation, const mu_re
         new_size = edit.size;
     }
     next[new_size] = 0;
+    /* Bind evidence to the actual preimage and proposal before publishing.
+     * The outer applied flag alone says whether this replacement took effect. */
+    error = "version_hash";
+    if (files->native && ((exists && mu_file_digest(old, old_size, before)) ||
+                          mu_file_digest(next, new_size, after))) goto done;
     error = "result_capacity";
-    change = mu_change_json(m.path, old, old_size, next, new_size);
+    change = mu_change_json(m.path, old, old_size, next, new_size,
+                            files->native && exists ? before : NULL, files->native ? after : NULL,
+                            scope->sampler ? MU_SAMPLE_RESERVE : 0u);
     if (change == NULL) goto done;
     if (exists && new_size == old_size && memcmp(old, next, old_size) == 0) { error = NULL; goto done; }
     {
@@ -624,11 +635,13 @@ release:
     release_review(&files->review);
     free(change); free(next); mu_json_close(&m.json);
     if (n < 0) return 1;
-    /* A match conflict exits before publication. Never infer this from a
-     * generic failed write, a path, or the text of the observation. */
-    if (conflict && result.error && !result.applied && !result.pending &&
-        !result.cleanup_error && scope->receipt && scope->receipt->edit_attempt == request->id)
-        scope->receipt->conflict_request = request->id;
+    /* Both signals originate before publication. A missing leaf never
+     * reached the matcher. Neither can settle a failed cleanup. */
+    if (operation == MU_LOCAL_EDIT && result.error && !result.applied && !result.pending &&
+        !result.cleanup_error && scope->receipt && scope->receipt->edit_attempt == request->id) {
+        if (conflict) scope->receipt->conflict_request = request->id;
+        if (target.missing) scope->receipt->missing_request = request->id;
+    }
     out->status = result.error == NULL ? MU_ACTION_OK : MU_ACTION_ERROR;
     out->output = (mu_bytes_t){ (const unsigned char *)files->output, (size_t)n };
     return 0;

@@ -14,6 +14,8 @@ import time
 
 HEADER = struct.Struct('!4sIII')
 TAG = b'mus1'
+NATIVE_TAG = b'mus2'
+NATIVE_REQUEST_BYTES = 1048576
 
 
 def _require(ok):
@@ -53,7 +55,7 @@ def _next(events):
     return len(frames)//2+1, prev['request']+1+len(calls)
 
 
-def step(sock, exchange, events, *, deadline=None):
+def step(sock, exchange, events, *, deadline=None, native=False):
     """Serve one frame on a fresh Run's exclusive local socket.
 
     Wait for readability first. Return False on idle EOF. exchange(seq, body)
@@ -62,7 +64,11 @@ def step(sock, exchange, events, *, deadline=None):
     failure discard this endpoint, stop the Run and reconcile pending effects.
     Keep events in the trusted environment. Never call again after failure.
     A Run's optional absolute monotonic deadline narrows the transport timeout.
+    Select native=True only for a mus2 study build. Never auto-detect the
+    protocol from the request or retry an incompatible frame on a new channel.
     """
+    _require(type(native) is bool)
+    expected_tag, limit = (NATIVE_TAG, NATIVE_REQUEST_BYTES) if native else (TAG, 262144)
     _require(sock.family == socket.AF_UNIX and sock.type == socket.SOCK_STREAM)
     original = sock.gettimeout()
     end = time.monotonic() + 120
@@ -74,7 +80,7 @@ def step(sock, exchange, events, *, deadline=None):
             return False
         tag, seq, status, size = HEADER.unpack(header)
         expected, model = _next(events)
-        _require(tag == TAG and seq == expected <= 70 and status == 0 and 0 < size <= 262144)
+        _require(tag == expected_tag and seq == expected <= 70 and status == 0 and 0 < size <= limit)
         body = _read(sock, size, end)
         # The synchronous caller cannot pipeline or close before its response.
         _require(not select.select([sock], [], [], 0)[0])
@@ -89,14 +95,15 @@ def step(sock, exchange, events, *, deadline=None):
         if left <= 0:
             raise TimeoutError('model channel deadline')
         sock.settimeout(left)
-        sock.sendall(HEADER.pack(TAG, seq, status, len(reply))+reply)
+        sock.sendall(HEADER.pack(expected_tag, seq, status, len(reply))+reply)
         return True
     finally:
         sock.settimeout(original)
 
 
-def build(directory):
-    """Reuse a trusted, finished Unix Makefiles DeepSeek + Store build."""
+def build(directory, *, native=False):
+    """Relink a trusted Unix Makefiles build to mu-study or mu-study-native."""
+    _require(type(native) is bool)
     directory = directory.resolve()
     args = shlex.split((directory/'CMakeFiles/mu.dir/link.txt').read_text())
     flags = {}
@@ -119,10 +126,14 @@ def build(directory):
 
     proof = dict(entry={name: digest(directory/name) for name in entry}, source_sha256=digest(source),
                  replaced=old, product_sha256=digest(directory/'mu'))
+    if native:
+        proof.update(wire=NATIVE_TAG.decode(), request_bytes=NATIVE_REQUEST_BYTES)
+    target = 'mu-study-native' if native else 'mu-study'
+    define = '-DMU_STUDY_NATIVE=1' if native else '-UMU_STUDY_NATIVE'
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         tmp = Path(tmp)
         obj, output = tmp/'model_post.o', tmp/'mu-study'
-        subprocess.run([args[0], *flags['C_DEFINES'], *flags['C_INCLUDES'], *flags['C_FLAGS'],
+        subprocess.run([args[0], *flags['C_DEFINES'], *flags['C_INCLUDES'], *flags['C_FLAGS'], define,
                         '-c', source, '-o', obj], cwd=directory, check=True)
         args[args.index('-o')+1] = str(output)
         args[args.index(old)] = str(obj)
@@ -132,11 +143,13 @@ def build(directory):
         _require(all(digest(directory/k) == value for k, value in proof['entry'].items())
                  and digest(directory/'mu') == proof['product_sha256'])
         proof.update(object_sha256=digest(obj), study_sha256=digest(output))
-        output.replace(directory/'mu-study')
+        output.replace(directory/target)
     return proof
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path)
-    print(json.dumps(build(parser.parse_args().build), sort_keys=True))
+    parser.add_argument('--native', action='store_true', help='link mu-study-native using mus2 (1 MiB)')
+    args = parser.parse_args()
+    print(json.dumps(build(args.build, native=args.native), sort_keys=True))

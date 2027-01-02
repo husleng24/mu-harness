@@ -1,5 +1,6 @@
 #ifndef MU_RUNTIME_H
 #define MU_RUNTIME_H
+#include "mu_cancel.h"
 #include "mu_workspace_id.h"
 
 /** @file runtime.h
@@ -29,6 +30,14 @@ mu_runtime_t *mu_runtime_open(const char *workspace, const char *scratch, const 
  * Unchanged user, filesystem, swap, pids, and cleanup requirements. */
 mu_runtime_t *mu_runtime_open_build(const char *workspace, const char *scratch, const char *group,
     int readonly, const char **error);
+/** As mu_runtime_open_build, explicitly allowing development tools that
+ * inspect their own process tree and use pseudo-terminals. Each command
+ * gets procfs for its new PID namespace and a fresh minimal /dev with
+ * private devpts. The roots of /proc and /dev are read-only. Requires
+ * a disposable guest with no private kernel or device data. A launch
+ * failure never falls back to another environment. */
+mu_runtime_t *mu_runtime_open_development(const char *workspace, const char *scratch, const char *group,
+    int readonly, const char **error);
 /** Nonzero for a lease admitted under the full-build limits. NULL is false. */
 int mu_runtime_build(const mu_runtime_t *runtime);
 /** Nonzero for the original workspace binding and allowed native write flag.
@@ -40,6 +49,14 @@ int mu_runtime_matches(const mu_runtime_t *runtime, const char *workspace,
  * created. Requires stable canonical paths, no aliases or extra mounts, as
  * for admission. This does not check ownership or grant read/write access. */
 int mu_runtime_external(const mu_runtime_t *runtime, const char *directory);
+/** Discard all contents of the writable lease's private scratch directory,
+ * retaining its root. Call only after all environment borrows have ended,
+ * under the same exclusive deployment conditions as admission. Rechecks the
+ * lease and empty group before removal. Never follows links. cancel must
+ * be non-NULL. A NULL requested callback disables cancellation.
+ * Zero on success. On failure or cancellation
+ * some entries may already be gone; close and discard the slot. */
+int mu_runtime_discard_scratch(mu_runtime_t *runtime, const mu_cancel_t *cancel);
 /** Release after the environment closes. NULL accepted. Nonzero retains the
  * owner for cleanup only. Deployment is responsible for teardown after crash. */
 int mu_runtime_close(mu_runtime_t *runtime);

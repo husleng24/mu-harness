@@ -7,9 +7,9 @@
 #include <string.h>
 #include <unistd.h>
 
-/* The allowlist also bounds recursion: descend only along a listed prefix.
+/* The visitor bounds recursion by admitting or rejecting each prefix.
  * The path buffer belongs to the caller frame, not to each directory. */
-static int inventory(int fd, char *path, size_t base, const char *const *paths, size_t count, size_t *seen)
+static int inventory(int fd, char *path, size_t base, mu_workspace_visit_fn visit, void *context)
 {
     DIR *dir = fdopendir(fd);
     int ok = 0;
@@ -20,7 +20,7 @@ static int inventory(int fd, char *path, size_t base, const char *const *paths, 
     for (;;) {
         struct dirent *entry;
         struct stat st;
-        size_t i, size;
+        size_t size;
         int directory;
         errno = 0;
         entry = readdir(dir);
@@ -29,33 +29,55 @@ static int inventory(int fd, char *path, size_t base, const char *const *paths, 
             break;
         }
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
-        if (!count || fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) break;
+        if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) break;
         directory = S_ISDIR(st.st_mode);
-        if (!directory && (!S_ISREG(st.st_mode) || st.st_nlink != 1 || (st.st_mode & 07777) != 0600)) break;
+        if (!directory && (!S_ISREG(st.st_mode) || st.st_nlink != 1)) break;
         size = strlen(entry->d_name);
         if (size + (size_t)directory >= MU_WORKSPACE_PATH_CAP - base) break;
         memcpy(path + base, entry->d_name, size);
         size += base;
-        if (directory) path[size++] = '/';
         path[size] = 0;
-        for (i = 0; i < count; ++i)
-            if (directory ? !strncmp(paths[i], path, size) : !strcmp(paths[i], path)) break;
-        if (i == count) break;
+        if (!visit(context, path, st.st_mode)) break;
         if (directory) {
             int sub = openat(fd, entry->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            if (sub < 0 || !inventory(sub, path, size, paths, count, seen)) break;
-        } else
-            ++*seen;
+            path[size++] = '/';
+            if (sub < 0 || !inventory(sub, path, size, visit, context)) break;
+        }
     }
     return !closedir(dir) && ok;
 }
 
-int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char *const *paths, size_t count)
+int mu_workspace_visit(const char *root, const mu_workspace_id_t *id, mu_workspace_visit_fn visit, void *context)
 {
     char path[MU_WORKSPACE_PATH_CAP];
-    size_t seen = 0;
-    int fd = mu_workspace_root(root, id, NULL);
-    return fd >= 0 && inventory(fd, path, 0, paths, count, &seen) && seen == count;
+    int fd = visit ? mu_workspace_root(root, id, NULL) : -1;
+    return fd >= 0 && inventory(fd, path, 0, visit, context);
+}
+
+typedef struct {
+    const char *const *paths;
+    size_t count, seen;
+} exact_t;
+
+static int expected(void *context, const char *path, mode_t mode)
+{
+    exact_t *set = context;
+    size_t i, size = strlen(path);
+    int directory = S_ISDIR(mode);
+    if (!directory && (mode & 07777) != 0600) return 0;
+    for (i = 0; i < set->count; ++i) {
+        const char *name = set->paths[i];
+        if (strncmp(name, path, size) || name[size] != (directory ? '/' : 0)) continue;
+        if (!directory) ++set->seen;
+        return 1;
+    }
+    return 0;
+}
+
+int mu_workspace_exact(const char *root, const mu_workspace_id_t *id, const char *const *paths, size_t count)
+{
+    exact_t set = {paths, count, 0};
+    return mu_workspace_visit(root, id, expected, &set) && set.seen == count;
 }
 
 int mu_workspace_parents(mu_env_t *env, const char *path)

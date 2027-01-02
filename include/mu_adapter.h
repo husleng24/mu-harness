@@ -83,7 +83,7 @@ typedef struct {
 } mu_context_t;
 
 /** Explicit model projection, distinct from the authoritative execution history.
- * All data is borrowed for prepare only. Generation zero starts with the original
+ * Data is borrowed only during measurement or prepare. Generation zero starts with the original
  * USER and appends complete interactions. Within a generation the existing prefix
  * and summary must not change. In an opted-in session a complete observation
  * batch may be followed by one STEERING for the current model request in the
@@ -193,6 +193,36 @@ typedef struct {
      */
     int (*close)(void *state);
 } mu_model_adapter_t;
+
+/** Local request capacity and optional model-window estimate. A byte-only
+ * adapter never reports MU_MODEL_WINDOW. Estimates do not imply remote acceptance. */
+typedef enum {
+    MU_MODEL_UNMEASURED, /**< No measurement available. Never evidence of excess. */
+    MU_MODEL_FITS,       /**< Within all measured limits, including equality. */
+    MU_MODEL_EXCEEDS,    /**< Complete encoding exceeded the local byte limit. */
+    MU_MODEL_WINDOW      /**< Estimated input plus output exceeds the model allowance. */
+} mu_model_capacity_t;
+
+/** Per-request capacity facts. Unavailable counts are zero. */
+typedef struct {
+    mu_model_capacity_t fit;
+    size_t request_bytes; /**< Encoded request, excluding the terminator. */
+    size_t input_tokens; /**< Estimated input, not billable usage. */
+    size_t output_reserve; /**< Maximum requested response in tokens. */
+    size_t window; /**< Effective model context window in tokens. */
+} mu_model_measurement_t;
+
+/** Optional one-shot model capability. Bind only to the matching adapter.
+ * Called at a model boundary with its open state and the same borrowed inputs
+ * as prepare would receive for this candidate. May use bounded
+ * scratch, but must not change state, retain inputs, perform I/O, stage a
+ * decision or reenter the Host. No dispatch or model reservation is implied.
+ * Multiple candidates may be measured for one pending request. Return
+ * fit=MU_MODEL_UNMEASURED on any error. Never infer excess from a failure.
+ * Recompile callers and return a measurement struct instead of a bare enum.
+ */
+typedef mu_model_measurement_t (*mu_model_measure_fn)(void *state, const mu_model_input_t *input,
+    const mu_tool_spec_t *tools, size_t tool_count, const mu_request_t *request);
 
 /** Bounded tool result, with output borrowed until the next tool callback or close.
  * Host copies the bytes before either; the result must not borrow the request's

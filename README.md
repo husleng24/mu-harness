@@ -88,6 +88,8 @@ Try the [offline walkthrough](docs/task-usage.md#离线走完一次任务) to pl
 
 Use [restricted repository tasks](docs/restricted.md) with `mu run --runtime restricted` or `mu tui --runtime restricted` on a provisioned Linux guest or a macOS host with the offline Linux image. Review the verified patch and approve export separately.
 
+One-shot tasks default to Decision. DeepSeek Flash supports [opt-in Native context](docs/native-chat.md) with `--memory native`. For development in a disposable copy, see [isolated execution and independent verification](docs/isolated.md).
+
 For a small, single-file task on macOS, `mu run --isolated-output NAME` restricts the script to a private stage and one writable file. Optional `--deliver-new` requires a separate review and checks the published bytes. This [experimental mode](docs/cli.md#受限单文件任务) blocks network access and forking but has no memory cap.
 
 ### Continue a saved session

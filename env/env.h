@@ -32,6 +32,10 @@ typedef struct {
         go to this trusted supervisor. It must isolate the exact approved invocation, verify the
         input and destroy all effects before replying. Opening sets FD_CLOEXEC. An unconfirmed
         reply disables further execution on this owner. See docs/check-supervisor.md. No fallback. */
+    const uint64_t *work_deadline_ms; /**< Optional repository foreground deadline, absolute
+        CLOCK_MONOTONIC milliseconds. Borrow through close and update only between calls.
+        The earlier of this deadline and timeout_ms limits launch and execution, excluding
+        cleanup. Zero means expired. NULL keeps the per-command timeout alone. */
 } mu_env_config_t;
 
 /** Open an owner or return NULL without starting work. Configuration strings
@@ -100,6 +104,11 @@ typedef struct {
     int confined_failure; /**< Repository launcher exited normally with a nonzero code, the pipes
         were drained, and group and launcher cleanup were confirmed. The command may have
         changed the candidate and scratch. Neither proof of project execution nor success. */
+    int repository_settled; /**< Known launcher status with drained streams and reap, or
+        timeout before fork under a work deadline. Requires complete log handling, empty
+        cgroup and successful lease revalidation. Excludes cancellation
+        and launch or lifecycle errors. May accompany timeout, signal or success. Says
+        nothing about file contents, test coverage, authorization or publication. */
 } mu_execution_t;
 /** Validate a relative working directory and NULL-terminated program
  * arguments without I/O. On success return nonzero and write the copied

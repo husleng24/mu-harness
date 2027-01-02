@@ -21,26 +21,35 @@ int mu_store_create_disposable(const char *directory, const char *workspace,
  * explicit grant for this invocation. Call before mu_store_start with the
  * same parent. No write until the start transaction. Returns zero on success.
  * The trusted application must keep the receipt private. Only the action
- * adapter may report a confined failure for the current main request. Its
+ * adapter may report a confined failure for the current main request before
+ * OBSERVED. A later claim cannot resolve the published observation. Its
  * publication on a disposable owner records operation=confined, never
  * success or manual review. Ordinary owners reject such claims.
  * Discard the receipt and its owner on failure. */
 int mu_store_fund(mu_store_t *store, size_t parent, size_t extra, mu_receipt_t *receipt);
-/** Which evidence a trusted adapter can supply for a failed action. */
-typedef enum {
-    MU_STORE_EFFECT, /**< Ordinary effect, including any unrecognized tool. */
-    MU_STORE_CHECK,  /**< Only a check routed to the trusted isolated supervisor. */
-    MU_STORE_EDIT    /**< Only the native exact edit operation. */
-} mu_store_effect_t;
-
 /** Start as in mu_store_start_classified. Both classifiers follow its purity,
- * lifetime and exact-name contract. A non-NULL classify requires a funded,
- * non-disposable owner. Classification alone cannot settle an effect.
- * The trusted adapter must supply the matching checked_request or
- * conflict_request before OBSERVED. Only exact publication records
- * operation=checked or operation=conflict. Neither grant survives handoff. */
+ * lifetime and exact-name contract. A non-NULL classify requires a funded
+ * single-task owner. A disposable owner also requires a native receipt to
+ * enable classification. Classification alone cannot settle an effect.
+ * For exact edits only, the file adapter may attest a failed match
+ * (conflict_request) or an absent leaf (missing_request). Process failures
+ * require checked_request from a supervised check on an ordinary owner, or
+ * confined_request on a disposable owner. Ordinary shell exits never suffice.
+ * The same attestation must be present before OBSERVED and at exact publication.
+ * Each records a failure, never verification. No proof survives handoff. */
 int mu_store_start_task(mu_store_t *store, size_t parent, const char *goal,
-    int (*is_reader)(mu_bytes_t), mu_store_effect_t (*classify)(mu_bytes_t),
+    int (*is_reader)(mu_bytes_t), mu_receipt_effect_t (*classify)(mu_bytes_t),
+    mu_host_journal_t *journal, size_t *run);
+/** Start one new Run on the same locked, classified disposable native owner after
+ * mu_store_finish recorded a main model failure. Require the first Run as
+ * parent, a published failure, settled effects and a positive balance. The
+ * caller must end all prior Host use and independently admit the new Run.
+ * Retain the same receipt, grant and classifiers. No new funding, approval,
+ * model state or action is supplied. On success return zero, invalidate the
+ * prior journal (including copies), copy goal and return a fresh journal
+ * and Run ID as in mu_store_start_task. On failure outputs are unchanged.
+ * Never retry a failed write. This does not permit reopening the database. */
+int mu_store_continue_disposable(mu_store_t *store, size_t parent, const char *goal,
     mu_host_journal_t *journal, size_t *run);
 /** Inspect a nonempty CLI lineage without funding or writing it. Caller
  * holds a checked workspace lock. No retained pointers. Returns zero on
@@ -53,4 +62,9 @@ int mu_store_review_jobs(mu_store_t *store, size_t latest);
 /** Checkpoint the current task receipt between explicit local operations
  * during an active CLI run. Returns zero on commit; abort the run on error. */
 int mu_store_checkpoint(mu_store_t *store);
+/** Stream published observations correlated with native write and edit
+ * proposals, in Run/record order. Requires a verified workspace and an
+ * inactive owner. Each borrowed JSON item expires on return from emit.
+ * Return nonzero on error and discard any partial inspection. */
+int mu_store_changes(void *source, int (*emit)(void *, const char *), void *context);
 #endif

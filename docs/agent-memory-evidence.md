@@ -113,6 +113,8 @@ PY
 
 ## C. 把正确的引用配给错误的数值
 
+下方规划调用使用当前接口。复核 2026-12-15 的旧源码时，去掉新增的 `MU_MODEL_UNMEASURED` 实参。
+
 构造原始 USER 和两个完整组。第 3 号观察为 `count=17`，第 6 号为 `unit=items`。下标从 0 开始，覆盖范围为 `[1,7)`。以下四项依次为正确内容、只改数值、只改为界外引用、只改为旧修订。实际返回依次为接受、接受、拒绝、拒绝。该结果符合[公开策略契约](../include/mu_session.h)。该探针只调用规划和校验，不请求模型。
 
 ```bash
@@ -161,7 +163,7 @@ int main(void)
     for (i = 0; i < 7; ++i) {
         rows[i].run_id = 1;
     }
-    assert(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK);
+    assert(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_OK);
     assert(plan.mode == MU_MEMORY_SUMMARY && plan.first_record == 7);
     for (i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         mu_bytes_t out = {0};

@@ -69,6 +69,8 @@ int mu_memory_options_valid(const mu_memory_options_t *options)
     if (!options) return 0;
     switch (options->mode) {
     case MU_MEMORY_KEEP: return 1;
+    case MU_MEMORY_NATIVE: return !options->keep_groups && !options->trigger_groups;
+    case MU_MEMORY_CAPACITY:
     case MU_MEMORY_DECISION: return options->keep_groups && !options->trigger_groups;
     case MU_MEMORY_CHECKPOINT:
     case MU_MEMORY_ADAPTIVE: return options->keep_groups && options->trigger_groups > options->keep_groups;
@@ -78,17 +80,32 @@ int mu_memory_options_valid(const mu_memory_options_t *options)
     }
 }
 
-static mu_result_t plan(void *configuration, const mu_context_t *source, size_t first_record, mu_memory_plan_t *out)
+static mu_result_t plan(void *configuration, const mu_context_t *source, size_t first_record,
+                        mu_model_capacity_t capacity, mu_memory_plan_t *out)
 {
     const mu_memory_options_t *options = configuration;
     mu_memory_plan_t next = { MU_MEMORY_KEEP, first_record };
-    size_t current, trigger;
+    size_t current;
+    int rebuild;
     mu_result_t rc;
     if (!out || !mu_memory_options_valid(options)) return MU_INVALID_ARGUMENT;
     rc = mu_memory_check(source, first_record, &current);
     if (rc != MU_OK) return rc;
-    trigger = options->mode == MU_MEMORY_DECISION ? options->keep_groups : options->trigger_groups;
-    if (options->mode != MU_MEMORY_KEEP && current > trigger) {
+    if (options->mode == MU_MEMORY_NATIVE) {
+        if (capacity != MU_MODEL_FITS && capacity != MU_MODEL_EXCEEDS && capacity != MU_MODEL_WINDOW)
+            return MU_INVALID_ARGUMENT;
+        *out = (mu_memory_plan_t){MU_MEMORY_NATIVE, first_record};
+        return MU_OK;
+    }
+    if (options->mode == MU_MEMORY_CAPACITY) {
+        if (capacity != MU_MODEL_FITS && capacity != MU_MODEL_EXCEEDS) return MU_INVALID_ARGUMENT;
+        /* With no forward cut, leave rejection to the actual request encoder. */
+        rebuild = capacity == MU_MODEL_EXCEEDS && current > options->keep_groups;
+    } else {
+        size_t trigger = options->mode == MU_MEMORY_DECISION ? options->keep_groups : options->trigger_groups;
+        rebuild = options->mode != MU_MEMORY_KEEP && current > trigger;
+    }
+    if (rebuild) {
         /* The entire source is already validated. Each group has exactly one
          * leading decision, and keep_groups < current, so this walk cannot
          * cross first_record. Keeping zero groups selects the empty suffix. */
@@ -97,7 +114,8 @@ static mu_result_t plan(void *configuration, const mu_context_t *source, size_t 
             --cut;
             if (source->records[cut].kind == MU_RECORD_DECISION) --keep;
         }
-        next = (mu_memory_plan_t){ options->mode, cut };
+        next.mode = options->mode == MU_MEMORY_CAPACITY ? MU_MEMORY_CHECKPOINT : options->mode;
+        next.first_record = cut;
     }
     *out = next;
     return MU_OK;

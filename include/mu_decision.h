@@ -56,7 +56,7 @@ typedef struct {
  * A summary may omit document bodies as a group to fit its display budget.
  * The observation index is provenance, never an extra lookup reference.
  * Sources and their spans borrow like value. Leave unused fields zeroed.
- * Recompile users of earlier layouts for the trailing source fields.
+ * Recompile users of earlier layouts for the trailing fields.
  */
 typedef struct {
     mu_fact_kind_t kind; /**< Zero is the conservative independent event. */
@@ -67,6 +67,13 @@ typedef struct {
     mu_bytes_t excerpt;    /**< Optional public UTF-8 selection from full_value, borrowed like value. */
     const mu_fact_source_t *sources; /**< Optional ordered source updates, valid for source_count entries. */
     size_t source_count; /**< Zero when no separate source was observed. */
+    /** Opt in this successful unversioned RESULT to historical lookup after
+     * a NATIVE rebuild removes its raw group. When superseded, its record
+     * number may appear in prior_records for this key. The bytes remain an
+     * observation of that action only, never a current or reusable result.
+     * Ignored by other modes. Zero excludes superseded observations. Set
+     * only when the original output can be disclosed after replacement. */
+    int retain_history;
 } mu_fact_t;
 
 struct mu_decision_snapshot;
@@ -149,14 +156,14 @@ typedef struct {
  * from prepare. The optional display expansion never replaces this compact value.
  * @return MU_OK even for UNKNOWN. MU_INVALID_ARGUMENT for null arguments,
  * an empty or NUL-containing key, invalid time, wrong request kind or zero ID,
- * MU_INVALID_STATE before a live decision view or in a historical CHECKPOINT,
+ * MU_INVALID_STATE before a live view or in a frozen CHECKPOINT or NATIVE view,
  * MU_REQUEST_MISMATCH for a stale
  * model ID. On error output is unchanged.
  */
 mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_request_t *request,
                               mu_bytes_t key, mu_evidence_time_t when, mu_decision_evidence_t *output);
 
-/** @brief Check an exact source in the active Decision or Checkpoint summary.
+/** @brief Check an exact source in the active evidence summary.
  * Pure, allocation-free comparison in the session's synchronous model or action
  * callback. This tests presentation only, never disk freshness or permission.
  * @param[in] memory Same task's live descriptor.
@@ -166,7 +173,7 @@ mu_result_t mu_decision_query(const mu_decision_memory_t *memory, const mu_reque
  * a deletion, distinct from an empty string. Borrow both spans for this call.
  * @return Nonzero only for a matching, fully displayed source. Returns zero
  * for invalid arguments, stale requests, missing or omitted sources, and
- * sources only present in the raw suffix. A Checkpoint is historical.
+ * sources only present in the raw suffix. Checkpoint and Native views are historical.
  */
 int mu_decision_source_visible(const mu_decision_memory_t *memory, size_t model_id,
                                mu_bytes_t name, mu_bytes_t content);
@@ -177,8 +184,9 @@ int mu_decision_source_visible(const mu_decision_memory_t *memory, size_t model_
  * @param[in] memory Same task's descriptor, valid only in its synchronous execute.
  * @param[in] request Host-issued action from the model boundary that saw this view.
  * @param[in] revision Exact source_revision in the displayed mu_decision, even
- * when newer messages have been appended to a historical CHECKPOINT.
- * @param[in] record Absolute observation record listed in the view.
+ * when newer messages have been appended to a frozen CHECKPOINT or NATIVE view.
+ * @param[in] record Absolute observation record listed in the view,
+ * including an entry in a NATIVE state's prior_records.
  * @param[out] output Separate destination, borrowed only until execute returns.
  * Copy it to tool-owned storage before returning it to the Host.
  * @return MU_OK on a match, MU_INVALID_ARGUMENT for invalid arguments,

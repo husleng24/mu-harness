@@ -6,7 +6,8 @@ import sys
 import tempfile
 import unittest
 
-from chat_budget import history
+from chat_budget import chat_line, history
+from paired import compact
 from repository import propose
 from terminal import interact
 
@@ -16,6 +17,7 @@ APPEND = dict(cwd=".", command="printf x >> count && echo ready >> data && echo 
 CHECK = dict(cwd=".", command="sh check.sh")
 OLD = "user line\n"
 NEW = OLD + "ready\n"
+CHAT_CAP = 262144
 
 
 def read(path):
@@ -24,6 +26,14 @@ def read(path):
 
 def fix(path):
     return dict(path=path, edits=[dict(old_text="pending", new_text="ready")])
+
+
+def private_call(action, turn, padding):
+    packet = json.loads(chat_line(action, turn + 1))
+    message = packet["choices"][0]["message"]
+    message.update(reasoning_content="PRIVATE_THOUGHT" + "x" * padding, encrypted_content="PRIVATE_BLOCK")
+    message["tool_calls"][0]["id"] = "PRIVATE_CALL"
+    return dict(completion=packet)
 
 
 class Continuity(unittest.TestCase):
@@ -217,6 +227,126 @@ class Continuity(unittest.TestCase):
         self.assertIn("stage=request_capacity http=not_sent status=unknown usage=unknown "
                       "decision=failure actions=none next=stop", result["diagnostic"])
         self.assertNotIn("--handoff", result["diagnostic"])
+
+    def test_capacity_rebuild_after_approval(self):
+        def exercise(padding):
+            self.project()
+
+            def driver(args, respond, approve, **options):
+                def peer(body, turn):
+                    step, error = respond(body, turn)
+                    if turn == 2:
+                        step = private_call(step["text"], turn, padding)
+                    wire = compact(body).encode()
+                    projected, raw, native = history(body)
+                    tools = {t["function"]["name"] for t in body["tools"]}
+                    self.assertEqual("read_evidence" in tools, bool(projected))
+                    if projected:
+                        self.assertNotIn(b"PRIVATE_", wire)
+                        self.assertEqual(len(raw), 2)
+                        self.assertEqual(json.loads(projected[0]["derived_summary"])["kind"], "mu_decision")
+                    elif turn >= 3:
+                        self.assertIn(b"PRIVATE_THOUGHT", wire)
+                    step.update(size=len(wire), observations=(len(raw), len(native)))
+                    return step, error
+
+                return interact(args[:2] + ["--memory", "capacity"] + args[2:], peer, approve, **options)
+
+            result = self.session(requests=5, driver=driver)
+            self.rebuild(result)
+            self.assertEqual([r["args"] for r in result["reviews"]], [APPEND, CHECK])
+            self.assertIn("charged=5 reserved=0 remaining=0 known_http=5", result["diagnostic"])
+            self.assertNotIn("PRIVATE_", result["diagnostic"] + result["answer"])
+            self.assertEqual(len(result["trace"]), 5)
+            return result["trace"]
+
+        # Calibrate the complete native request, including tools and escaping.
+        # At the exact limit the check still appends. Its result forces a rebuild.
+        # One extra private byte moves the rebuild earlier by exactly one request.
+        baseline = exercise(0)
+        self.assertEqual(baseline[4]["observations"], (0, 4))
+        padding = CHAT_CAP - baseline[3]["size"]
+        exact = exercise(padding)
+        self.assertEqual(exact[3]["size"], CHAT_CAP)
+        self.assertEqual([s["observations"] for s in exact[3:]], [(0, 3), (2, 0)])
+        over = exercise(padding + 1)
+        self.assertEqual([s["observations"] for s in over[3:]], [(2, 0), (2, 1)])
+
+    def test_capacity_preserves_only_group(self):
+        self.project()
+
+        def respond(body, turn):
+            self.assertEqual(turn, 0)
+            # The private response fits the native history excluding tool schemas.
+            # Reattaching those schemas and the observation exceeds the next request.
+            return private_call(read("data"), turn, CHAT_CAP - len(compact(body).encode())), None
+
+        args = [PEER, "run", "--provider", "deepseek", "--model", "local", "--workspace", self.work,
+                "--allow-read", "--requests", "2", "--max-tokens", "8192",
+                "--memory", "capacity", "--memory-keep-groups", "1", "--", GOAL]
+        result = interact(args, respond, lambda _: False, chat=True)
+        self.assertEqual((result["exit"], len(result["trace"]), result["reviews"]), (1, 1, []))
+        self.assertIn("stage=request_capacity http=not_sent", result["diagnostic"])
+        self.assertIn("generation=0 main_dispatches=2 summary_dispatches=0", result["diagnostic"])
+        self.assertNotIn("PRIVATE_", result["diagnostic"] + result["answer"])
+
+    def test_capacity_checks_the_rebuilt_request(self):
+        self.project()
+        (self.work/"wide").write_text('"' * 4096)
+        batch = propose("read_file", dict(path="wide", offset=0, length=4096)) * 8
+
+        def respond(body, turn):
+            if not turn:
+                return dict(text=read("data")), None
+            if turn < 3:
+                return dict(text=batch), None
+            projected, raw, native = history(body)
+            self.assertEqual((len(projected), len(raw), len(native)), (1, 8, 0))
+            self.assertTrue(all(r["status"] == "ok" for r in raw))
+            return dict(text="received"), None
+
+        # Both runs exceed the limit at the same point. One retained batch
+        # fits, two do not. Never silently cut again or publish a failed view.
+        for keep in (1, 2):
+            args = [PEER, "run", "--provider", "deepseek", "--model", "local", "--workspace", self.work,
+                    "--allow-read", "--steps", "48", "--requests", "4", "--max-tokens", "8192",
+                    "--memory", "capacity", "--memory-keep-groups", str(keep), "--", GOAL]
+            result = interact(args, respond, lambda _: False, chat=True)
+            self.assertIsNone(result["error"])
+            self.assertIn("main_dispatches=4 summary_dispatches=0", result["diagnostic"])
+            if keep == 1:
+                self.assertEqual((result["exit"], len(result["trace"]), result["answer"]), (0, 4, "received"))
+                self.assertIn("generation=1", result["diagnostic"])
+            else:
+                self.assertEqual((result["exit"], len(result["trace"])), (1, 3))
+                self.assertIn("generation=0", result["diagnostic"])
+                self.assertIn("stage=request_capacity http=not_sent", result["diagnostic"])
+
+    def test_capacity_retains_rejection(self):
+        for allow in (False, True):
+            self.project()
+            # A already contains "ready", so even an approved edit cannot match.
+            def respond(body, turn):
+                if turn == 0:
+                    return dict(text=read("A")), None
+                if turn == 1:
+                    self.assertEqual(json.loads(history(body)[2][-1]["output"])["content"], "ready\n")
+                    return private_call(propose("apply_edits", fix("A")), turn,
+                                        CHAT_CAP - len(compact(body).encode())), None
+                projected, raw, native = history(body)
+                self.assertEqual((len(projected), len(raw), len(native)), (1, 1, 0))
+                self.assertEqual(raw[0]["status"], "error" if allow else "denied")
+                if allow:
+                    self.assertEqual(json.loads(raw[0]["output"])["error"], "no_match")
+                return dict(text=raw[0]["status"]), None
+
+            args = [PEER, "run", "--provider", "deepseek", "--model", "local", "--workspace", self.work,
+                    "--store", self.store, "--allow-read", "--allow-write", "--requests", "3", "--max-tokens", "8192",
+                    "--memory", "capacity", "--memory-keep-groups", "1", "--", GOAL]
+            result = interact(args, respond, lambda _: allow, chat=True)
+            self.assertEqual((result["exit"], len(result["trace"])), (0, 3), result["diagnostic"])
+            self.assertEqual([r["args"] for r in result["reviews"]], [fix("A")])
+            self.assertEqual((self.work/"A").read_text(), "ready\n")
 
     def test_handoff_size_and_current_rules(self):
         # The same quoted data fits in a Chat response. Four observations

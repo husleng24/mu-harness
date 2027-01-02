@@ -12,6 +12,7 @@
  */
 #define MU_TASK_RECORDS 128u /**< Record slots per history block, including pending diagnostics. */
 #define MU_TASK_BYTES 524288u /**< Public payload bytes per history block. */
+#define MU_TASK_HISTORY_MAX (16u * MU_TASK_BYTES) /**< Independent native public byte budget. */
 #define MU_TASK_ACTION_BYTES 65536u /**< Per-batch action payload bytes. */
 #define MU_TASK_ACTIONS 8u /**< Maximum proposals in one application batch. */
 /** Effective application options; strings borrow their frontend owner or argv. */
@@ -159,6 +160,7 @@ int mu_task_attach_agents(mu_task_t *task, mu_delegation_t *queue);
  * task. The caller still owns cleanup. Model configuration must
  * outlive cleanup. The task owns retained main model/tool cleanup; the caller
  * owns any unclosed_summary in the result. History borrows task storage.
+ * A selected callback sees the same final view as directory-rule checks.
  * Stops owned services even on dispatch failure; inspect mu_task_settlement.
  * Does not stop externally borrowed services.
  * @return mu_session_run status; reuse or passing a conversation turn returns

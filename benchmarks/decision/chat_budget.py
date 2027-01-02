@@ -48,7 +48,7 @@ def history(body):
     return projected, raw, native
 
 
-def run(peer, groups, trigger, keep, width, every, code="AMBER"):
+def run(peer, groups, trigger, keep, width, every, code="AMBER", *, flash=False):
     if not 0 < width <= 4096 or every < 0 or (every and width % every):
         raise ValueError("invalid synthetic read or quoting interval")
     with tempfile.TemporaryDirectory() as tmp:
@@ -91,13 +91,33 @@ def run(peer, groups, trigger, keep, width, every, code="AMBER"):
                 action = latest[0]["content"].splitlines()[0]
             return dict(text=action, native=len(native), raw=len(raw)), None
 
-        command = [peer, "run", "--provider", "deepseek", "--model", "local", "--reasoning-effort", "high",
+        def encode(text, turn):
+            line = chat_line(text, turn)
+            if flash and turn == 11:
+                # Force one model-window transition after removing the file.
+                # The estimator must discard this anchor for the new prefix.
+                packet = json.loads(line)
+                packet["usage"] = dict(prompt_tokens=983610, completion_tokens=6, total_tokens=983616)
+                return compact(packet)
+            return line
+
+        command = [peer, "run", "--provider", "deepseek", "--model", "deepseek-flash" if flash else "local", "--reasoning-effort", "high",
                    "--workspace", root, "--allow-read", "--steps", "768", "--requests", "256",
-                   "--max-tokens", "16384", "--memory-keep-groups", str(keep)]
-        mode = "decision" if trigger == keep else f"{trigger}/{keep}"
-        if trigger != keep:
-            command += ["--memory", "checkpoint", "--memory-trigger-groups", str(trigger)]
-        result = interact(command + ["--", TASK], respond, True, chat_line)
+                   "--max-tokens", "16384"]
+        if flash:
+            mode = "native"
+            command += ["--memory", mode]
+        else:
+            command += ["--memory-keep-groups", str(keep)]
+            if trigger is None:
+                mode = f"capacity/{keep}"
+                command += ["--memory", "capacity"]
+            elif trigger != keep:
+                mode = f"{trigger}/{keep}"
+                command += ["--memory", "checkpoint", "--memory-trigger-groups", str(trigger)]
+            else:
+                mode = "decision"
+        result = interact(command + ["--", TASK], respond, True, encode)
         trace = result["trace"]
         fields = dict(s.split("=", 1) for s in result["diagnostic"].split() if "=" in s)
         assert not result["error"] and fields["host_api"] == fields["host_error"] == fields["summary_dispatches"] == "0"
@@ -108,7 +128,12 @@ def run(peer, groups, trigger, keep, width, every, code="AMBER"):
         else:
             assert result["exit"] == 1 and result["answer"] == CAPACITY and fields["finish"] == "3", result["answer"][:90]
         assert int(fields["main_dispatches"]) == len(trace)+int(not recovered)
-        assert all(t["bytes"] <= 262144 for t in trace)
+        if flash:
+            assert recovered and len(trace) == len(groups)+2
+            assert trace[11]["native"] == 0 and fields["memory"] == "native"
+            assert max(t["bytes"] for t in trace) == int(fields["peak_request_bytes"])
+        else:
+            assert all(t["bytes"] <= 262144 for t in trace)
         stream = sha256()
         for entry in trace:
             stream.update(entry["request"].encode()+b"\n")
@@ -124,8 +149,18 @@ def main():
     p.add_argument("peer", type=Path)
     p.add_argument("artifact", type=Path)
     p.add_argument("--smoke", action="store_true", help="exercise both ordinary and heavily escaped text")
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument("--capacity", action="store_true", help="measure the capacity policy with two retained groups")
+    selection.add_argument("--native", action="store_true", help="Flash with a simulated near-window usage")
     args = p.parse_args()
     groups = batches(args.artifact)
+    if args.capacity and args.smoke:
+        p.error("--capacity and --smoke cannot be combined")
+    if args.native:
+        for width in ([4096] if args.smoke else [1024, 2048, 4096]):
+            for every in ([4] if args.smoke else [0, 32, 8, 4]):
+                print(compact(run(args.peer, groups, None, None, width, every, flash=True)), flush=True)
+        return
     if args.smoke:
         for trigger, keep, width, every, code in ((8, 2, 1024, 0, "AMBER"), (3, 1, 4096, 4, "IVORY"),
                                                  (8, 2, 4096, 4, "IVORY")):
@@ -136,7 +171,8 @@ def main():
                 assert row["recovered"]
             print(compact(row))
         return
-    for trigger, keep in PROFILES:
+    profiles = [(None, 2)] if args.capacity else PROFILES
+    for trigger, keep in profiles:
         for width in (1024, 2048, 4096):
             for every in (0, 32, 8, 4):
                 print(compact(run(args.peer, groups, trigger, keep, width, every)), flush=True)

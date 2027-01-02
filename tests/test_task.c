@@ -21,6 +21,12 @@ static void put(const char *file, const char *value)
 }
 
 static int open_probe(void *context, void **state) { *state = context; return 0; }
+static void first_selection(void *context, size_t first, int full_prefix)
+{
+    int *seen = context;
+    CHECK(!*seen && first == SIZE_MAX && full_prefix);
+    *seen = 1;
+}
 static int ok(void *state) { (void)state; return 0; }
 static void discard(void *state) { (void)state; }
 
@@ -509,7 +515,9 @@ static void task_resources(const char *root)
      * processes even when the first model dispatch cannot be funded. */
     {
         mu_memory_options_t memory = {0};
-        mu_session_config_t session = {.host=config, .policy=mu_memory_policy(&memory)};
+        int selected = 0;
+        mu_session_config_t session = {.host=config, .policy=mu_memory_policy(&memory),
+            .selected=first_selection, .selection_context=&selected};
         mu_session_result_t result;
         probe_t probe = {0};
         mu_model_adapter_t model = {&probe, 8, 4096, open_probe, violate, ok, discard, ok};
@@ -530,9 +538,10 @@ static void task_resources(const char *root)
         ++session.host.kernel.max_steps;
         CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_INVALID_ARGUMENT);
         CHECK(!mu_jobs_status(mu_task_jobs(task), handle, &status) && !status.done && !probe.round);
+        CHECK(!selected);
         session.host = config;
         CHECK(mu_task_run(task, &session, &model, NULL, &result) == MU_OK);
-        CHECK(!probe.round && result.error == MU_SESSION_BUDGET);
+        CHECK(selected && !probe.round && result.error == MU_SESSION_BUDGET);
         CHECK(!mu_jobs_status(mu_task_jobs(task), handle, &status) && status.done && status.stopped);
         CHECK(!mu_task_settlement(task) && !receipt.live && strstr(receipt.resources, handle));
         CHECK(!mu_task_close(task));
@@ -632,6 +641,10 @@ static void instructions(void)
     const char *run = mu_task_policy(&memory);
     CHECK(strstr(run, "read_evidence") && strstr(run, "Continue from the last observation"));
     memory = (mu_memory_options_t){MU_MEMORY_CHECKPOINT, 8, 2};
+    CHECK(!strcmp(run, mu_task_policy(&memory)));
+    memory = (mu_memory_options_t){MU_MEMORY_CAPACITY, 0, 2};
+    CHECK(!strcmp(run, mu_task_policy(&memory)));
+    memory = (mu_memory_options_t){.mode=MU_MEMORY_NATIVE};
     CHECK(!strcmp(run, mu_task_policy(&memory)));
     CHECK(strstr(policy, "directory_rules") && strstr(policy, "Host approval"));
     CHECK(!strstr(policy, "skills.") && !strstr(policy, "plan") && !strstr(policy, "assignment"));

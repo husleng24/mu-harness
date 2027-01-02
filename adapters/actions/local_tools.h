@@ -55,6 +55,25 @@ typedef struct {
      * with the same ownership and error semantics as tool execute. */
     int (*submit)(void *, const mu_request_t *, const mu_cancel_t *, mu_tool_output_t *);
 } mu_delegation_t;
+
+/** Bytes for the compact workspace object. A 255-byte validated directory
+ * plus one 255-byte child and separator can expand up to sevenfold in an
+ * ASCII-escaped diagnostic. The remaining space covers the fixed fields.
+ * The full changed-path inventory stays with the controller. */
+#define MU_LOCAL_SAMPLE_CAP 4096u
+/** Optional trusted sampler for a native repository lease. Borrow exclusively
+ * through close. Never enter Host or run a candidate action from this callback. */
+typedef struct {
+    void *context; /**< Borrowed guest connection. */
+    /** After a structured Bash, write or edit result, before publication, return
+     * a compact JSON object for this request (at most MU_LOCAL_SAMPLE_CAP bytes,
+     * valid until execute returns). Include request, revision, version (digest
+     * or null), before_equals_after (boolean or null) and version_error for
+     * unknown versions. Attach as workspace in the original result. An empty
+     * span signals a fatal transport failure and cannot undo any effects. */
+    mu_bytes_t (*sample)(void *context, size_t request);
+} mu_local_sampler_t;
+
 /** Optional workspace operations, all off when zero-initialized. */
 typedef struct {
     int write; /**< Permit requesting individual file changes. */
@@ -68,6 +87,9 @@ typedef struct {
     mu_mcp_t *mcp; /**< Borrow from discovery through tool close. Requires exec permission. */
     mu_jobs_t *jobs; /**< Borrow logs through close. A background-capable owner also enables job controls. Requires exec. */
     mu_receipt_t *receipt; /**< Optional caller-owned task counters, never credentials. */
+    const mu_local_sampler_t *sampler; /**< Optional guest workspace observations. Recompile and zero-initialize. */
+    const uint64_t *work_deadline_ms; /**< Optional isolated Bash deadline as in mu_env_config_t.
+        Borrow through close. The trusted authorizer sets it before each admitted command. */
 } mu_local_scope_t;
 
 /** @param[in] name Exact tool name borrowed for this call.
@@ -141,6 +163,13 @@ typedef struct {
  * extends bash with optional evidence {job,stream,offset,length}. Approval
  * must cover the exact span as well as the program. The result records
  * sampled coverage and preparation, not proof of consumption or verification.
+ * For native repository tasks only, an optional boolean test marks a proposed
+ * self-check, with no effect on execution or success. A repository_settled
+ * result reports the lease and process fact described in mu_execution_t.
+ * It cannot certify unchanged files or the task outcome.
+ * All native foreground command receipts include verification_scope=command_only.
+ * Native repository Bash inherits PYTHONPYCACHEPREFIX=/scratch/pycache
+ * from /usr/bin/env inside the lease. Programs can override or ignore it.
  *
  * With scope.write, a write_file with overwrite=true requires both Host
  * guard calls. The first checks for drift from any prior basis
@@ -202,6 +231,8 @@ typedef struct {
  * can silently round an offset. Workspace and relative paths are at most 1023
  * bytes. Reject dot components, symlinks, hardlinks, nonregular files, NUL/binary
  * or invalid UTF-8. The result reports path, offset, bytes, more and content.
+ * With a native receipt, range_sha256 covers exactly the returned bytes,
+ * excluding any lookahead and separately attached guidance.
  * Length is a ceiling. The page can be shorter to fit quoted content in a
  * model message or leave room for directory guidance. A split final code
  * point is left for the next read.
@@ -241,6 +272,9 @@ typedef struct {
  * exactly once in the same original, counting overlapping occurrences.
  * Empty old strings and overlapping edit ranges are rejected. A matching
  * conflict reports the one-based edit_index and blocks the whole change.
+ * An absent target in an opened parent reports target_missing without
+ * edit_index. Only a clean pre-publication failure of these two kinds can
+ * supply edit evidence to the owner for the matching request.
  * One approval and receipt cover a single replacement of this file.
  * Arguments are strict UTF-8 JSON, without duplicate keys or embedded NUL. Paths
  * are relative, at most 1023 bytes, with no empty/dot components or symlinks.
@@ -264,6 +298,9 @@ typedef struct {
  * this action, and null means EIO/interruption left the replacement outcome
  * uncertain. Never automatically retry an uncertain mutation. Error strings are
  * "none" on success. change describes prepared content, not proof of commit.
+ * Native receipts include before_sha256 and after_sha256 in change, covering
+ * each complete image. A null before_sha256 represents an absent preimage.
+ * Only applied=true establishes a replacement. A digest is not a check result.
  * When a selected collection explicitly binds a public comparison through
  * mu_changes_select_feedback, a matching write or edit may also return
  * check_snapshot. Its after_request identifies this action. Its verdict is
@@ -321,8 +358,9 @@ typedef struct {
  * drainage, each truncated stream also has stdout_tail or stderr_tail with
  * separately escaped text (up to MU_PROCESS_FAILURE_TAIL_CAP original bytes)
  * and omitted_bytes between prefix and suffix, possibly zero. The prefix
- * truncation flag stays true even for a zero gap. No extra bytes on signals,
- * timeouts, cancellation or incomplete capture. Nonzero exits/signals/start failures
+ * truncation flag stays true even for a zero gap. Native repository tasks
+ * also return this tail on confirmed, settled signals and timeouts. No tail
+ * on cancellation or incomplete capture. Nonzero exits/signals/start failures
  * are ERROR observations, not adapter failures. Early argument/cancellation/result
  * allocation failures may instead return bounded plain-text diagnostics.
  * Timeout/cancel sends TERM, then

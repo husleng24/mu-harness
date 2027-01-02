@@ -138,6 +138,7 @@ static void put(const char *path, const char *value)
 static void execution_scopes(void)
 {
     mu_run_options_t o = mu_run_options_defaults();
+    mu_repository_config_t repository = {.full_build=1, .autonomous=1};
     o.task.allow_read = o.task.scope.exec = 1;
     o.task.check_fd = 3;
     CHECK(!mu_run_scope_compatible(&o));
@@ -156,6 +157,24 @@ static void execution_scopes(void)
     CHECK(!mu_run_scope_compatible(&o));
     o.task.candidate.output = NULL;
     CHECK(mu_run_scope_compatible(&o));
+    o.input_selection = "{}";
+    CHECK(!mu_run_scope_compatible(&o));
+    o.task.parallel = 0;
+    o.task.scope.write = 1;
+    o.repository = &repository;
+    o.directory = "/journal";
+    CHECK(!mu_run_scope_compatible(&o));
+    o.memory.mode = MU_MEMORY_NATIVE;
+    CHECK(mu_run_scope_compatible(&o));
+    repository.autonomous = 0;
+    CHECK(!mu_run_scope_compatible(&o));
+    o.input_selection = NULL;
+    CHECK(!mu_run_scope_compatible(&o));
+    repository.autonomous = 1;
+    CHECK(mu_run_scope_compatible(&o));
+    o.input_selection = "{}";
+    o.directory = NULL;
+    CHECK(!mu_run_scope_compatible(&o));
 }
 
 static void trial(int store, int failing, int deny, size_t limit)
@@ -180,6 +199,13 @@ static void trial(int store, int failing, int deny, size_t limit)
     CHECK(mu_submission_open(&o, &p, &owner) && !t.calls && !t.launches);
     CHECK(!mu_submission_result(owner)->dispatched && !mu_submission_close(&owner));
     o.task.require_runtime = 0;
+    o.memory.mode = MU_MEMORY_CAPACITY;
+    CHECK(mu_submission_open(&o, &p, &owner) && !t.calls && !t.launches);
+    CHECK(!mu_submission_result(owner)->dispatched && !mu_submission_close(&owner));
+    o.memory = (mu_memory_options_t){.mode=MU_MEMORY_NATIVE};
+    CHECK(mu_submission_open(&o, &p, &owner) && !t.calls && !t.launches);
+    CHECK(!mu_submission_result(owner)->dispatched && !mu_submission_close(&owner));
+    o.memory = mu_run_options_defaults().memory;
     o.memory.mode = MU_MEMORY_CHECKPOINT;
     o.task.mcp_config = "{\"name\":\"local\",\"argv\":[\"false\"],\"cwd\":\".\"}";
     CHECK(mu_submission_open(&o, &p, &owner) && !t.launches && !t.calls);

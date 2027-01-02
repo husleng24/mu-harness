@@ -288,8 +288,18 @@ static int show_run(const mu_run_options_t *cli, const mu_submission_t *task,
                    r->http, report.attempts, report.status, (int)r->api);
     if (!say(stderr, line) || r->api != MU_OK) return 0;
     (void)snprintf(line, sizeof(line), "memory=%s generation=%zu main_dispatches=%zu summary_dispatches=%zu memory_error=%s\n",
-                   cli->mode, run->context_generation, session->main_dispatches, session->summary_dispatches, memory_error(session->error));
+                   mu_task_memory_name(cli->memory.mode), run->context_generation, session->main_dispatches,
+                   session->summary_dispatches, memory_error(session->error));
     if (!say(stderr, line) || !session->has_main) return 0;
+    if (cli->memory.mode == MU_MEMORY_NATIVE) {
+        mu_model_measurement_t m = session->measurement;
+        const char *fit = m.fit == MU_MODEL_FITS ? "fits" : m.fit == MU_MODEL_WINDOW ? "window" :
+                          m.fit == MU_MODEL_EXCEEDS ? "local" : "unmeasured";
+        int n = snprintf(line, sizeof(line), "native_fit=%s request_bytes=%zu estimated_input_tokens=%zu "
+                         "window=%zu output_reserve=%zu peak_request_bytes=%zu\n",
+                         fit, m.request_bytes, m.input_tokens, m.window, m.output_reserve, session->peak_request_bytes);
+        if (n < 0 || (size_t)n >= sizeof(line) || !say(stderr, line)) shown = 0;
+    }
     if (session->rejected_index_bytes) {
         (void)snprintf(line, sizeof(line), "rejected_index_bytes=%zu summary_limit_bytes=%zu\n",
                        session->rejected_index_bytes, r->summary_limit);
@@ -358,9 +368,12 @@ int mu_run_command(int argc, char **argv, const volatile sig_atomic_t *cancel)
     /* Reject unavailable providers before touching the selected workspace or
      * journal. Opening a provider does not prepare or dispatch a model. */
     selection = (mu_provider_options_t){cli.task.provider, cli.task.model, mu_submission_instructions(&cli),
-        cli.task.requests, (uint32_t)cli.task.max_tokens, cli.task.effort, NULL, NULL};
+        cli.task.requests, (uint32_t)cli.task.max_tokens, cli.task.effort, NULL, NULL,
+        cli.memory.mode == MU_MEMORY_NATIVE};
     model.owner = mu_provider_open(&selection, &model.adapter, &error);
     if (!model.owner) { diagnostic(error); goto done; }
+    if (cli.memory.mode == MU_MEMORY_CAPACITY || cli.memory.mode == MU_MEMORY_NATIVE)
+        policy.measure = mu_agent_provider_measurement(&model.adapter);
     error = mu_submission_open(&cli, &policy, &task);
     r = task ? mu_submission_result(task) : NULL;
     if (error) {

@@ -43,7 +43,9 @@ int mu_bash_decode(yyjson_val *root, const char **cwd, const char **script, mu_l
     *cwd = mu_json_string(yyjson_obj_get(root,"cwd"));
     *script = mu_json_string(yyjson_obj_get(root,"command"));
     *source = (mu_log_span_t){0};
-    return mu_json_object(root) && yyjson_obj_size(root) == (span ? 3u : 2u) && valid_cwd(*cwd) &&
+    yyjson_val *test = yyjson_obj_get(root, "test");
+    return mu_json_object(root) && yyjson_obj_size(root) == 2u + (span ? 1u : 0u) + (test ? 1u : 0u) &&
+        (!test || yyjson_is_bool(test)) && valid_cwd(*cwd) &&
         *script && **script && (!span || (yyjson_obj_size(span) == 4 && parse_span(span,source)));
 }
 int mu_bash_same_source(const mu_log_span_t *a, const mu_log_span_t *b)
@@ -63,7 +65,7 @@ int mu_bash_disclosed(const mu_log_span_t *source, yyjson_val *result)
         yyjson_get_uint(first) <= copy.offset && copy.offset + copy.length <= yyjson_get_uint(end);
 }
 
-static int parse_command(const mu_action_t *action, command_t *command, int *pty)
+static int parse_command(const mu_action_t *action, command_t *command, int *pty, mu_bash_profile_t profile)
 {
     yyjson_val *root, *argv;
     size_t i, count;
@@ -71,11 +73,19 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
     root = yyjson_doc_get_root(command->json.doc);
     if (!pty) {
         const char *script;
+        if (!(profile.native && profile.repository) && yyjson_obj_get(root, "test")) return 0;
         if (!mu_bash_decode(root, &command->cwd, &script, &command->source)) return 0;
         /* Keep the reviewed bytes in a single argument, including newlines
          * and leading dashes. Only this foreground declaration selects Bash. */
         const char *args[] = {"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", "--", script, NULL};
-        memcpy(command->argv, args, sizeof(args));
+        /* Explicit py_compile writes bytecode even with -B. Keep caches in
+         * the same disposable build directory as other generated output. */
+        size_t offset = 0;
+        if (profile.native && profile.repository) {
+            command->argv[offset++] = "/usr/bin/env";
+            command->argv[offset++] = "PYTHONPYCACHEPREFIX=/scratch/pycache";
+        }
+        memcpy(command->argv + offset, args, sizeof(args));
         return 1;
     }
     argv = yyjson_obj_get(root, "argv");
@@ -92,18 +102,18 @@ static int parse_command(const mu_action_t *action, command_t *command, int *pty
     command->argv[count] = NULL;
     return command->argv[0][0] != 0 && strlen(command->argv[0]) < 1024;
 }
-int mu_process_validate(int restricted, int repository, const mu_action_t *action)
+int mu_process_validate(int restricted, mu_bash_profile_t profile, const mu_action_t *action)
 {
     command_t command = {0};
-    int ok = parse_command(action, &command, NULL) && (repository || !command.source.length) &&
-        (!(restricted || repository) || !strcmp(command.cwd, "."));
+    int ok = parse_command(action, &command, NULL, profile) && (profile.repository || !command.source.length) &&
+        (!(restricted || profile.repository) || !strcmp(command.cwd, "."));
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
 int mu_process_validate_start(const mu_action_t *action, int *pty)
 {
     command_t command = {0};
-    int ok = pty && parse_command(action, &command, pty);
+    int ok = pty && parse_command(action, &command, pty, (mu_bash_profile_t){0});
     mu_json_close(&command.json);
     return ok ? 0 : 1;
 }
@@ -114,7 +124,7 @@ const char *mu_jobs_start(mu_jobs_t *jobs, mu_bytes_t args, const mu_cancel_t *c
     const char *error = "Invalid start_process arguments";
     if (!id) return error;
     id[0] = 0;
-    if (args.data && parse_command(&(mu_action_t){.arguments=args}, &cmd, &pty))
+    if (args.data && parse_command(&(mu_action_t){.arguments=args}, &cmd, &pty, (mu_bash_profile_t){0}))
         error = mu_jobs_launch(jobs, cmd.cwd, cmd.argv, pty, cancel, id);
     mu_json_close(&cmd.json);
     return error;
@@ -172,7 +182,8 @@ typedef struct {
     int structured;
 } report_t;
 static int run(mu_env_t *env, const command_t *command, char *output,
-               const mu_cancel_t *cancel, report_t *report, int foreground_tool, mu_execution_t *facts)
+               const mu_cancel_t *cancel, report_t *report, int foreground_tool, mu_bash_profile_t profile,
+               mu_execution_t *facts)
 {
     mu_execution_t result;
     char stdout_text[CAPTURE_BYTES * 4u + 1u], stderr_text[CAPTURE_BYTES * 4u + 1u];
@@ -206,6 +217,8 @@ static int run(mu_env_t *env, const command_t *command, char *output,
      * reuse these nodes and bounded stack arrays; no heap allocation follows. */
     if ((foreground_tool && !yyjson_mut_obj_add_str(doc, root, "log_job", "0000000000000000")) ||
         (foreground_tool && !yyjson_mut_obj_add_bool(doc, root, "checked", 1)) ||
+        (profile.native && !yyjson_mut_obj_add_str(doc, root, "verification_scope", "command_only")) ||
+        (profile.native && profile.repository && !yyjson_mut_obj_add_bool(doc, root, "repository_settled", 0)) ||
         !yyjson_mut_obj_add_bool(doc, root, "started", 0) ||
         !yyjson_mut_obj_add_int(doc, root, "exit_code", -2147483647) ||
         !yyjson_mut_obj_add_int(doc, root, "signal", -2147483647) ||
@@ -220,7 +233,7 @@ static int run(mu_env_t *env, const command_t *command, char *output,
         !reserve_stream(doc, root, "stderr", "stderr_tail", stderr_text) ||
         !yyjson_mut_obj_add_str(doc, root, "error", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")) goto done;
     encoded = yyjson_mut_write_opts(doc, 0, &allocator, &n, NULL);
-    if (encoded == NULL || n >= MU_LOCAL_OUTPUT_CAP) goto done;
+    if (encoded == NULL || n >= MU_LOCAL_OUTPUT_CAP - (profile.sampled ? MU_SAMPLE_RESERVE : 0u)) goto done;
     allocator.free(allocator.ctx, encoded);
     failed = command->source.length ?
         mu_env_analyze(env, &command->source, command->cwd, command->argv, cancel, &result) :
@@ -245,6 +258,10 @@ static int run(mu_env_t *env, const command_t *command, char *output,
     {
         int failure = foreground_tool && result.started && result.code > 0 && !result.timed_out &&
             !result.cancelled && !result.incomplete && !result.launch_errno && error && !strcmp(error, "process_exit");
+        if (profile.native && profile.repository) {
+            (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "repository_settled"), result.repository_settled != 0);
+            if (result.repository_settled && error) failure = 1;
+        }
         (void)yyjson_mut_set_bool(yyjson_mut_obj_get(root, "started"), result.started != 0);
         if (result.code >= 0) (void)yyjson_mut_set_int(yyjson_mut_obj_get(root, "exit_code"), result.code);
         else (void)yyjson_mut_set_null(yyjson_mut_obj_get(root, "exit_code"));
@@ -282,7 +299,7 @@ done:
 }
 
 int mu_process_execute(mu_env_t *env, const mu_request_t *request,
-    const mu_cancel_t *cancel, char *buffer, mu_tool_output_t *out, mu_execution_t *facts)
+    const mu_cancel_t *cancel, mu_bash_profile_t profile, char *buffer, mu_tool_output_t *out, mu_execution_t *facts)
 {
     command_t command = {0};
     static const unsigned char invalid[] = "invalid_arguments";
@@ -290,8 +307,8 @@ int mu_process_execute(mu_env_t *env, const mu_request_t *request,
     int rc = 0;
     *out = (mu_tool_output_t){request->id, MU_ACTION_ERROR, {NULL, 0}};
     *facts = (mu_execution_t){.code=-1};
-    if (parse_command(&request->data.action.action, &command, NULL))
-        rc = run(env, &command, buffer, cancel, &report, 1, facts);
+    if (parse_command(&request->data.action.action, &command, NULL, profile))
+        rc = run(env, &command, buffer, cancel, &report, 1, profile, facts);
     mu_json_close(&command.json);
     if (rc) return 1;
     out->status = report.error ? MU_ACTION_ERROR : MU_ACTION_OK;
@@ -321,7 +338,7 @@ const char *mu_shell_run(const mu_shell_config_t *config, const char *script,
     shell->env = mu_env_open(&(mu_env_config_t){.workspace=config->workspace,
         .identity=&config->identity, .timeout_ms=config->process_timeout_ms});
     if (!shell->env) return "Shell workspace changed or inaccessible";
-    if (run(shell->env, &command, shell->output, cancel, &result, 0, &shell->facts))
+    if (run(shell->env, &command, shell->output, cancel, &result, 0, (mu_bash_profile_t){0}, &shell->facts))
         return "Shell cleanup or result failed; effects may remain";
     if (!result.structured) return result.error;
     *report = result.payload;

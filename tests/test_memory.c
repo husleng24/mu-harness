@@ -58,22 +58,22 @@ static void validation(void)
             rows[i].request_id += 5;
             if (rows[i].kind == MU_RECORD_OBSERVATION) rows[i].data.observation.model_request_id += 5;
         }
-        CHECK(planner.plan(&window, &history, 6, &selected) == MU_OK);
+        CHECK(planner.plan(&window, &history, 6, MU_MODEL_UNMEASURED, &selected) == MU_OK);
         CHECK(selected.mode == MU_MEMORY_WINDOW && selected.first_record == 14);
         window.keep_groups = 0;
-        CHECK(planner.plan(&window, &history, 6, &selected) == MU_OK && selected.first_record == 17);
+        CHECK(planner.plan(&window, &history, 6, MU_MODEL_UNMEASURED, &selected) == MU_OK && selected.first_record == 17);
         window.trigger_groups = 3; window.keep_groups = 2;
-        CHECK(planner.plan(&window, &history, 1, &selected) == MU_OK && selected.first_record == 9);
+        CHECK(planner.plan(&window, &history, 1, MU_MODEL_UNMEASURED, &selected) == MU_OK && selected.first_record == 9);
         window.mode = MU_MEMORY_CHECKPOINT;
-        CHECK(planner.plan(&window, &history, 1, &selected) == MU_OK &&
+        CHECK(planner.plan(&window, &history, 1, MU_MODEL_UNMEASURED, &selected) == MU_OK &&
               selected.mode == MU_MEMORY_CHECKPOINT && selected.first_record == 9);
-        CHECK(planner.plan(&window, &history, 9, &selected) == MU_OK &&
+        CHECK(planner.plan(&window, &history, 9, MU_MODEL_UNMEASURED, &selected) == MU_OK &&
               selected.mode == MU_MEMORY_KEEP && selected.first_record == 9);
         window.keep_groups = 0;
-        CHECK(planner.plan(&window, &history, 1, &selected) == MU_INVALID_ARGUMENT);
+        CHECK(planner.plan(&window, &history, 1, MU_MODEL_UNMEASURED, &selected) == MU_INVALID_ARGUMENT);
         window = (mu_memory_options_t){MU_MEMORY_WINDOW, 3, 2};
         rows[3].data.action.id = 1;
-        CHECK(planner.plan(&window, &history, 6, &selected) == MU_INVALID_ARGUMENT && selected.first_record == 9);
+        CHECK(planner.plan(&window, &history, 6, MU_MODEL_UNMEASURED, &selected) == MU_INVALID_ARGUMENT && selected.first_record == 9);
     }
     for (i = 0; i <= 10; ++i) {
         groups = 99;
@@ -82,25 +82,47 @@ static void validation(void)
             CHECK(groups == (i == 1 ? 2u : i == 6 ? 1u : 0u));
         } else CHECK(mu_memory_check(&source, i, &groups) == MU_INVALID_ARGUMENT && groups == 99);
     }
-    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_WINDOW && plan.first_record == 9);
-    CHECK(policy.plan(policy.configuration, &source, 6, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP && plan.first_record == 6);
+    CHECK(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_OK && plan.mode == MU_MEMORY_WINDOW && plan.first_record == 9);
+    CHECK(policy.plan(policy.configuration, &source, 6, MU_MODEL_UNMEASURED, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP && plan.first_record == 6);
     options.keep_groups = 1; plan.first_record = 99;
-    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.first_record == 99);
+    CHECK(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT && plan.first_record == 99);
     options.trigger_groups = 2;
-    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    CHECK(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
     options.mode = MU_MEMORY_ADAPTIVE;
-    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    CHECK(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
     options.keep_groups = 0;
-    CHECK(policy.plan(policy.configuration, &source, 1, &plan) == MU_INVALID_ARGUMENT && plan.mode == MU_MEMORY_KEEP);
+    CHECK(policy.plan(policy.configuration, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT && plan.mode == MU_MEMORY_KEEP);
     options.mode = MU_MEMORY_DECISION;
     options.trigger_groups = 0;
-    CHECK(policy.plan(&options, &source, 1, &plan) == MU_INVALID_ARGUMENT);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT);
     options.keep_groups = 1;
-    CHECK(policy.plan(&options, &source, 1, &plan) == MU_OK);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_OK);
     CHECK(plan.mode == MU_MEMORY_DECISION && plan.first_record == 6);
-    CHECK(policy.plan(&options, &source, 6, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
+    CHECK(policy.plan(&options, &source, 6, MU_MODEL_UNMEASURED, &plan) == MU_OK && plan.mode == MU_MEMORY_KEEP);
     options.trigger_groups = 2;
-    CHECK(policy.plan(&options, &source, 1, &plan) == MU_INVALID_ARGUMENT);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT);
+    options.mode = MU_MEMORY_CAPACITY;
+    CHECK(!mu_memory_options_valid(&options));
+    options.trigger_groups = 0;
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_FITS, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_KEEP && plan.first_record == 1);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_EXCEEDS, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_CHECKPOINT && plan.first_record == 6);
+    CHECK(policy.plan(&options, &source, 6, MU_MODEL_EXCEEDS, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_KEEP && plan.first_record == 6);
+    options.keep_groups = 0;
+    CHECK(!mu_memory_options_valid(&options));
+    options.mode = MU_MEMORY_NATIVE;
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_UNMEASURED, &plan) == MU_INVALID_ARGUMENT);
+    CHECK(policy.plan(&options, &source, 1, MU_MODEL_FITS, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_NATIVE && plan.first_record == 1);
+    CHECK(policy.plan(&options, &source, 6, MU_MODEL_WINDOW, &plan) == MU_OK);
+    CHECK(plan.mode == MU_MEMORY_NATIVE && plan.first_record == 6);
+    options.keep_groups = 1;
+    CHECK(!mu_memory_options_valid(&options));
+    options.keep_groups = 0; options.trigger_groups = 1;
+    CHECK(!mu_memory_options_valid(&options));
     /* A cut cannot hide records from another Run with the same local IDs. */
     for (i = 0; i < source.count; ++i) {
         r[i].run_id = 1;

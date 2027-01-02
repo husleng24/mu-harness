@@ -107,6 +107,19 @@ static void full_limits(const char *root, const char *src, const char *dst)
     config.count = 1;
     config.full_build = -1;
     CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.full_build = 0;
+    config.autonomous = 1;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.full_build = 1;
+    config.transitions = &(mu_repository_path_t){NULL, "addition"};
+    config.transition_count = 1;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
+    config.transition_count = 0;
+    config.transitions = NULL;
+    CHECK(strstr(mu_repository_open(&config, &cancel, &owner), "separate repository slot"));
+    CHECK(owner && !mu_repository_verified(owner) && !mu_repository_close(owner));
+    config.autonomous = 2;
+    CHECK(mu_repository_open(&config, &cancel, &owner) && !owner);
     free(names);
     free(files);
 }
@@ -141,6 +154,35 @@ static void raw_inputs(const char *work)
     CHECK(!unlink("work/binary"));
 }
 
+static int observe(void *ctx, const char *path, mode_t mode)
+{
+    size_t *count = ctx;
+    if (S_ISDIR(mode)) return !strcmp(path, "sub");
+    if (strcmp(path, "sub/ok") || (mode & 07777) != 0644) return 0;
+    ++*count;
+    return 1;
+}
+
+static void inventory(const char *work)
+{
+    const char *names[] = {"sub/ok"};
+    size_t count = 0;
+    FILE *file;
+    CHECK(!mkdir("work/sub", 0700));
+    file = fopen("work/sub/ok", "w");
+    CHECK(file && !fclose(file) && !chmod("work/sub/ok", 0644));
+    CHECK(mu_workspace_visit(work, NULL, observe, &count) && count == 1);
+    CHECK(!mu_workspace_exact(work, NULL, names, 1));
+    CHECK(!symlink("ok", "work/sub/alias") && !mu_workspace_visit(work, NULL, observe, &count));
+    CHECK(!unlink("work/sub/alias") && !link("work/sub/ok", "work/sub/alias"));
+    CHECK(!mu_workspace_visit(work, NULL, observe, &count));
+    CHECK(!unlink("work/sub/alias") && !chmod("work/sub/ok", 0600));
+    CHECK(mu_workspace_exact(work, NULL, names, 1));
+    CHECK(!mu_workspace_visit(work, NULL, observe, &count));
+    CHECK(!unlink("work/sub/ok") && !mu_workspace_exact(work, NULL, NULL, 0));
+    CHECK(mu_workspace_visit(work, NULL, observe, &count) && !rmdir("work/sub"));
+}
+
 /* No model, Host, action adapter, launcher or privileged fixture. */
 int main(void)
 {
@@ -159,6 +201,7 @@ int main(void)
     path_limits(root, work, scratch);
     full_limits(root, work, scratch);
     raw_inputs(work);
+    inventory(work);
     CHECK(!mu_runtime_open(work, scratch, root, 0, &reason) && reason &&
           strstr(reason, "no unrestricted fallback"));
     CHECK(mu_repository_reconcile(root, &id, "out", "approved", &cancel) && access("out", F_OK));

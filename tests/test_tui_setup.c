@@ -121,7 +121,19 @@ int main(void)
     CHECK(s.options.requests == 10 && s.options.steps == 32 && mu_tui_setup_ready(&s) != NULL);
     CHECK(mu_tui_setup_init(&s, 5, override) == NULL && strcmp(s.options.model, "override") == 0);
     CHECK(s.options.requests == 12 && s.options.steps == 32 && s.options.allow_read);
-    CHECK(mu_settings_load(directory, &stored, &present) == NULL && stored.requests == 10 && strcmp(stored.model, "fixture") == 0);
+    {
+        char *orders[][4] = {{"--requests", "3", "--steps", "7"},
+                             {"--steps", "7", "--requests", "3"}};
+        size_t i;
+        for (i = 0; i < 2; ++i) {
+            CHECK(mu_tui_setup_init(&s, 4, orders[i]) == NULL && s.loaded);
+            CHECK(s.options.requests == 3 && s.options.steps == 7);
+            CHECK(mu_tui_setup_describe(&s, text, sizeof(text)));
+            CHECK(strstr(text, "3 requests per session") && strstr(text, "7 steps per Run"));
+        }
+    }
+    CHECK(mu_settings_load(directory, &stored, &present) == NULL && present &&
+          stored.requests == 10 && stored.steps == 32 && strcmp(stored.model, "fixture") == 0);
     CHECK(mu_tui_setup_init(&s, 2, other) == NULL && s.options.model == NULL);
     CHECK(strcmp(s.options.provider, "other-service") == 0);
     CHECK(mu_tui_setup_init(&s, 5, relative) == NULL && strcmp(s.options.workspace, root) == 0);

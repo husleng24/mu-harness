@@ -30,7 +30,7 @@ int mu_report_command(int argc, char **argv);
     "         [--agents [--parallel 2] [--worktrees DIR [--include PATH]]] [--plan] [--skills] [--skills-dir /personal/directory] [--skill [project:|user:]NAME]\n" \
     "         [--diff] [--track PATH] [--check ACTUAL REFERENCE [--check-feedback]]\n" \
     "         [--isolated-output NAME [--deliver-new /separate/directory LOCAL_REFERENCE]]\n" \
-    "         [--memory keep|window|summary|adaptive|decision|checkpoint] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
+    "         [--memory keep|window|summary|adaptive|decision|checkpoint|capacity|native] [--memory-trigger-groups N] [--memory-keep-groups N]\n" \
     MU_RUN_STORE_OPTIONS \
     "         [--reasoning-effort LEVEL] -- TASK\n"
 
@@ -41,6 +41,8 @@ int mu_report_command(int argc, char **argv);
     "--isolated-output requires macOS, --allow-exec and a private flat 0700 stage. Blocks fork and network; no memory cap.\n" \
     "--deliver-new also needs --allow-write, a local exact match and fresh confirmation. Never overwrites.\n" \
     "Default memory is decision with 2 recent groups and read_evidence. Set --memory-keep-groups N (N >= 1) without a trigger.\n" \
+    "Capacity (Chat only) uses the same keep count and checkpoints on local request overflow.\n" \
+    "Native (DeepSeek Flash only) measures the window and preserves complete groups. Storage requires --store.\n" \
     "Use --memory keep for full history. Window and summary require trigger > keep >= 0.\n" \
     "Checkpoint and adaptive require trigger > keep >= 1. Checkpoint appends turns between historical snapshots.\n" \
     "Adaptive requests a same-model summary only when the full progress text exceeds 8192 bytes.\n"

@@ -209,6 +209,7 @@ static mu_result_t range(mu_local_decision_t *s, const mu_action_t *a, const mu_
         f->excerpt = excerpt(s, content, count, yyjson_get_uint(offset), yyjson_is_true(more));
     }
     f->kind = MU_FACT_RESULT; f->value = bytes(s->detail);
+    f->retain_history = 1;
     rc = MU_OK;
 done:
     mu_json_close(&args);
@@ -271,6 +272,19 @@ static mu_result_t mutation(mu_local_decision_t *s, const mu_action_t *a, const 
                      r->request_id, verdict);
         if (n < 0 || (size_t)n >= sizeof(s->detail) - used) goto done;
     }
+    if (yyjson_is_true(yyjson_obj_get(root, "applied")) && yyjson_obj_get(target, "after_sha256")) {
+        const char *digest = mu_json_string(yyjson_obj_get(target, "after_sha256"));
+        size_t used = strlen(s->detail);
+        if (!digest || strlen(digest) != 64 || strspn(digest, "0123456789abcdef") != 64) {
+            rc = MU_INVALID_ARGUMENT;
+            goto done;
+        }
+        /* This generation freezes a historical replacement, not the current
+         * filesystem or the result of any subsequent project check. */
+        n = snprintf(s->detail + used, sizeof(s->detail) - used,
+                     " after_sha256=%s project_verification=unknown", digest);
+        if (n < 0 || (size_t)n >= sizeof(s->detail) - used) goto done;
+    }
     f->key = bytes(s->key);
     f->value = bytes(s->detail);
     rc = MU_OK;
@@ -321,14 +335,16 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
     yyjson_val *out_cut = yyjson_obj_get(root, "stdout_truncated"), *err_cut = yyjson_obj_get(root, "stderr_truncated");
     const char *error = mu_json_string(yyjson_obj_get(root, "error"));
     const char *job = mu_json_string(yyjson_obj_get(root, "log_job"));
+    const char *scope = yyjson_equals_str(yyjson_obj_get(root, "verification_scope"), "command_only") ?
+        " verification_scope=command_only" : "";
     const char *out, *err, *result, *streams, *body, *p;
     char code[32] = "unknown", prefix[sizeof(s->detail)];
     size_t cost;
     int n, length;
     if (yyjson_is_uint(exit_code)) (void)snprintf(code, sizeof(code), "%" PRIu64, yyjson_get_uint(exit_code));
     n = snprintf(s->detail, sizeof(s->detail),
-        "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s",
-        code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut));
+        "child_exit=%s error=%s timed_out=%s output_incomplete=%s stdout_truncated=%s stderr_truncated=%s%s",
+        code, error ? error : "unknown", flag(timeout), flag(incomplete), flag(out_cut), flag(err_cut), scope);
     if (n < 0 || (size_t)n >= sizeof(s->detail)) return n;
     if ((yyjson_is_true(out_cut) || yyjson_is_true(err_cut)) && job_handle(job)) {
         /* This is the historical handle only. The jobs owner still checks
@@ -353,7 +369,7 @@ static int process_detail(mu_local_decision_t *s, yyjson_val *root, mu_action_st
         !yyjson_equals_str(yyjson_obj_get(root, "encoding"), "escaped-bytes")) return n;
     streams = *out && *err ? "stdout=omitted stderr_text=" : *out ? "stderr=empty stdout_text=" :
         *err ? "stdout=empty stderr_text=" : "stdout=empty stderr=empty";
-    length = snprintf(prefix, sizeof(prefix), "child_exit=%s%s streams_complete=yes %s", code, result, streams);
+    length = snprintf(prefix, sizeof(prefix), "child_exit=%s%s%s streams_complete=yes %s", code, result, scope, streams);
     if (length < 0 || length > n) return n;
     body = *err ? err : out;
     cost = (size_t)length;

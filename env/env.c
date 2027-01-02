@@ -10,6 +10,7 @@ mu_env_t *mu_env_open(const mu_env_config_t *config)
 {
     mu_env_t *env;
     if (!config || !config->workspace || config->timeout_ms > 3600000 ||
+        (config->work_deadline_ms && (!config->runtime || !config->timeout_ms)) ||
         (config->check_fd && (!config->identity || !config->timeout_ms || config->runtime || config->stage ||
             mu_jobs_background(config->logs) || !mu_check_prepare(config->check_fd))) ||
         (config->runtime && (config->stage || config->timeout_ms > (mu_runtime_build(config->runtime) ? 180000u : 30000u) ||
@@ -22,6 +23,7 @@ mu_env_t *mu_env_open(const mu_env_config_t *config)
     if (!env) return NULL;
     env->stage = config->stage;
     env->runtime = config->runtime;
+    env->work_deadline_ms = config->work_deadline_ms;
     env->check_fd = config->check_fd;
     env->root = mu_workspace_root(config->workspace, config->identity, NULL);
     if (env->root < 0) { free(env); return NULL; }
@@ -39,6 +41,7 @@ int mu_env_matches(const mu_env_t *env, const mu_env_config_t *config)
     struct stat st;
     int root;
     if (!env || !config || !config->workspace || env->write != config->write || env->stage != config->stage ||
+        env->work_deadline_ms != config->work_deadline_ms ||
         env->check_fd != config->check_fd || (env->check_fd && !config->identity) ||
         env->runtime != config->runtime || env->logs != config->logs || env->process.timeout_ms != config->timeout_ms ||
         (env->runtime && !mu_runtime_matches(env->runtime, config->workspace, config->identity, config->write)) ||
@@ -111,12 +114,19 @@ static int execute(mu_env_t *env, const mu_log_span_t *source, const char *cwd,
     rc = env->logs ? mu_foreground(env, &command, cancel, result) : mu_process_run(env, &command, cancel, result);
     if (command.evidence && close(command.evidence)) rc = 1;
     if (rc) result->checked = 0;
-    /* Only the outer call knows whether log retention, evidence descriptors
-     * and the enforcing launcher all settled. Prefix truncation is not a
-     * drain failure. A plain host process never earns this classification. */
-    result->confined_failure = !rc && env->runtime && result->started && result->code > 0 &&
-        !result->signal && !result->launch_errno && !result->cancelled && !result->timed_out &&
-        !result->incomplete && result->error && !strcmp(result->error, "process_exit");
+    /* Only this call knows whether log retention and cleanup finished.
+     * A bounded prefix is distinct from a failure to drain. An ordinary
+     * exit does not prove isolation or an unchanged workspace. */
+    if (!env->runtime || rc || result->launch_errno || result->cancelled || result->incomplete) return rc;
+    if (env->work_deadline_ms && !result->started && result->timed_out && result->error &&
+        !strcmp(result->error, "timeout_before_fork")) {
+        result->repository_settled = 1;
+    } else if (result->started && (result->code >= 0 || result->signal > 0)) {
+        int exited = result->error && !strcmp(result->error, "process_exit");
+        int timeout = result->timed_out && result->error && !strcmp(result->error, "timeout");
+        result->repository_settled = !result->error || exited || timeout;
+        result->confined_failure = exited && result->code > 0 && !result->signal && !result->timed_out;
+    }
     return rc;
 }
 

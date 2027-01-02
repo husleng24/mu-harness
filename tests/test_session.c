@@ -2,6 +2,7 @@
 #include "mu_session.h"
 #ifdef MU_WITH_STORE
 #include "mu_store.h"
+#include "store/receipt.h"
 #include <unistd.h>
 #endif
 #include "shared/json.h"
@@ -21,7 +22,8 @@ typedef enum {
     VIEW_EXCERPT, VIEW_LARGE_FULL, VIEW_LARGE_EXCERPT, VIEW_LARGE_SUFFIX,
     VIEW_DENIED_LOOKUP, VIEW_KNOWN_ERROR, VIEW_STALE_ERROR, VIEW_ERROR_REFERENCE,
     VIEW_ERROR_MESSAGE, VIEW_ERROR_CAPACITY, VIEW_LOOKUP_EDIT,
-    VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED
+    VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED, VIEW_CANCEL_MEASURE, VIEW_BAD_MEASUREMENT,
+    VIEW_LAST_GROUP_TOO_LARGE, VIEW_NO_FIT, VIEW_BAD_CANDIDATE
 } view_case_t;
 
 typedef struct {
@@ -317,10 +319,11 @@ static mu_result_t sample_fact(void *context, const mu_action_t *action,
 }
 
 /* Model another planner attempting to append after a decision snapshot. */
-static mu_result_t stale_plan(void *config, const mu_context_t *source, size_t first, mu_memory_plan_t *out)
+static mu_result_t stale_plan(void *config, const mu_context_t *source, size_t first,
+                              mu_model_capacity_t capacity, mu_memory_plan_t *out)
 {
     mu_memory_policy_t policy = mu_memory_policy(config);
-    if (first == 1) return policy.plan(config, source, first, out);
+    if (first == 1) return policy.plan(config, source, first, capacity, out);
     *out = (mu_memory_plan_t){MU_MEMORY_KEEP, first};
     return MU_OK;
 }
@@ -749,17 +752,227 @@ static int checkpoint_prepare(void *state, const mu_model_input_t *input, const 
     return 0;
 }
 
-static void checkpoint(void)
+/* At three committed groups the active view is too large. Dropping
+ * one still fails. Two complete groups must be omitted to fit. */
+static mu_model_measurement_t measure(void *state, const mu_model_input_t *input,
+    const mu_tool_spec_t *tools, size_t count, const mu_request_t *request)
+{
+    fixture_t *f = state;
+    size_t n = input->context->count;
+    mu_model_capacity_t fit = MU_MODEL_FITS;
+    CHECK(tools && count == 1 && request->id == 1u + 2u * (size_t)f->calls);
+    CHECK(input->source_revision == 1u + 3u * (size_t)f->executes);
+    ++f->rounds;
+    if (f->view == VIEW_CANCEL_MEASURE) *f->cancel = 1;
+    if (f->view == VIEW_BAD_MEASUREMENT) fit = MU_MODEL_UNMEASURED;
+    if (f->view == VIEW_LAST_GROUP_TOO_LARGE && f->calls == 1) fit = MU_MODEL_WINDOW;
+    if (f->calls == 3 || f->calls == 5) {
+        if (f->view == VIEW_BAD_CANDIDATE && input->generation) fit = MU_MODEL_UNMEASURED;
+        else if (n == 10) fit = MU_MODEL_WINDOW;
+        else if (n == 7 || f->view == VIEW_NO_FIT) fit = MU_MODEL_EXCEEDS;
+        else CHECK(n == 4 && input->summary.size);
+    }
+    return (mu_model_measurement_t){fit, n * 100u, n * 30u, 100, 400};
+}
+
+/* No intermediate candidate may make directory rules appear visible. */
+static void selected_suffix(void *context, size_t first, int full_prefix)
+{
+    fixture_t *f = context;
+    size_t done = f->selected++;
+    CHECK(done == (size_t)f->calls);
+    CHECK(first == (!done ? SIZE_MAX : done < 3 ? 1u : done < 5 ? 5u : 9u));
+    CHECK(full_prefix == (done < 3));
+}
+
+/* Only private history causes pressure. Rebuilding must preserve the entire
+ * public group and measure the newly visible lookup tool before preparation. */
+static mu_model_measurement_t private_pressure(void *state, const mu_model_input_t *input,
+    const mu_tool_spec_t *tools, size_t count, const mu_request_t *request)
+{
+    fixture_t *f = state;
+    CHECK(input->first_record == 1 && input->generation == !!input->summary.size);
+    CHECK(count == 1 + input->generation && is(tools->name, "sample"));
+    if (input->generation) CHECK(is(tools[1].name, "lookup"));
+    if (f->rounds++ == 0) {
+        CHECK(request->id == 1 && input->context->count == 1 && !input->generation);
+    } else {
+        CHECK(request->id == 3 && input->context->count == 4 && input->source_revision == 4);
+        CHECK(is(input->context->records[3].data.observation.output, "7"));
+        if (!input->generation) return (mu_model_measurement_t){.fit=MU_MODEL_WINDOW};
+    }
+    return (mu_model_measurement_t){.fit=MU_MODEL_FITS};
+}
+
+static int after_rebuild(void *state, const mu_model_input_t *input, const mu_tool_spec_t *tools,
+    size_t count, const mu_request_t *request, const mu_cancel_t *cancel, mu_model_output_t *out)
+{
+    fixture_t *f = state;
+    if (!f->calls) return checkpoint_prepare(state, input, tools, count, request, cancel, out);
+    CHECK(f->calls++ == 1 && input->generation == 1 && input->first_record == 1);
+    CHECK(input->summary.size && input->context->count == 4 && count == 2 && is(tools[1].name, "lookup"));
+    *out = (mu_model_output_t){.request_id=request->id, .decision={.kind=MU_DECISION_COMPLETE},
+                               .text=input->context->records[3].data.observation.output};
+    return 0;
+}
+
+static void preserve_public_group(void)
+{
+    run_t r;
+    mu_decision_memory_t memory = {.describe=sample_fact, .context=&r.main};
+    mu_tool_spec_t specs[2] = {{.name=bytes("sample")}, {.name=bytes("lookup")}};
+    setup(&r, MU_MEMORY_NATIVE, 2, 7);
+    r.options.trigger_groups = 0;
+    r.config.measure = private_pressure;
+    r.config.selected = selected_suffix;
+    r.config.selection_context = &r.main;
+    r.main.rounds = 0;
+    r.main_model.prepare = after_rebuild;
+    r.config.decision = r.main.lookup = &memory;
+    r.tools.tools = specs;
+    r.tools.tool_count = 2;
+    r.tools.summary_only_count = 1;
+    run(&r);
+    CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+    CHECK(r.result.main.finish == MU_COMPLETED && r.result.main.context_generation == 1);
+    CHECK(r.main.rounds == 3 && r.main.selected == 2 && r.result.main_dispatches == 2);
+    CHECK(r.main.executes == 1 && is(r.records[4].data.decision.text, "7"));
+}
+
+typedef enum { DECLINE_FIRST, DECLINE_NEXT, CANCEL_AFTER_OBSERVATION } admission_case_t;
+typedef struct {
+    admission_case_t scenario;
+    int checks, published;
+    int *cancel;
+} admission_t;
+
+static int admit_before_publication(void *context)
+{
+    admission_t *a = context;
+    ++a->checks;
+    return a->scenario != DECLINE_FIRST && !a->published;
+}
+
+static int observe_publication(void *context, const mu_context_t *batch)
+{
+    admission_t *a = context;
+    if (batch->records->kind == MU_RECORD_OBSERVATION) {
+        CHECK(batch->count == 1 && batch->records->request_id == 2 && is(batch->records->data.observation.output, "7"));
+        ++a->published;
+        if (a->scenario == CANCEL_AFTER_OBSERVATION) *a->cancel = 1;
+    }
+    return 0;
+}
+
+/* Admission closes at the first published observation. A refusal on the
+ * next retrieved request must not consume a dispatch or create a decision. */
+static void native_admission(run_t *r, mu_host_journal_t *journal, admission_case_t scenario)
+{
+    admission_t gate = {.scenario = scenario, .cancel = &r->cancel};
+    mu_decision_memory_t memory = {.describe = sample_fact, .context = &r->main};
+    int calls = scenario != DECLINE_FIRST;
+    setup(r, MU_MEMORY_NATIVE, 7, 7);
+    r->options.trigger_groups = 0;
+    r->config.decision = r->main.lookup = &memory;
+    r->main_model.prepare = checkpoint_prepare;
+    r->config.measure = measure;
+    r->config.host.journal = journal;
+    r->config.host.observe = observe_publication;
+    r->config.host.observer_context = &gate;
+    r->config.host.reserve_model = admit_before_publication;
+    r->config.host.budget_context = &gate;
+    run(r);
+    CHECK(!memory.private_snapshot && !r->result.summary_dispatches);
+    CHECK(gate.checks == (scenario == DECLINE_NEXT ? 2 : 1) && gate.published == calls);
+    CHECK(r->main.calls == calls && r->main.commits == calls && r->main.executes == calls);
+    CHECK(r->result.main_dispatches == (size_t)calls && !r->result.main.pending.count);
+    CHECK(r->result.main.context.count == (calls ? 4u : 1u));
+    if (scenario == CANCEL_AFTER_OBSERVATION) {
+        CHECK(r->result.error == MU_SESSION_OK && r->result.main.has_finish && r->result.main.finish == MU_CANCELLED);
+    } else {
+        CHECK(r->result.error == MU_SESSION_BUDGET && r->result.main.error == MU_HOST_BUDGET);
+        CHECK(!r->result.main.has_finish && r->result.main.request_id == (calls ? 3u : 1u));
+    }
+}
+
+static void native_session(void)
+{
+    run_t r;
+    size_t i;
+    const view_case_t cases[] = {VIEW_COMPLETE, VIEW_CANCEL_MEASURE, VIEW_BAD_MEASUREMENT,
+                                 VIEW_LAST_GROUP_TOO_LARGE, VIEW_NO_FIT, VIEW_BAD_CANDIDATE};
+    setup(&r, MU_MEMORY_NATIVE, 7, 7);
+    r.options.trigger_groups = 0;
+    r.main.rounds = 0;
+    r.config.measure = measure;
+    run(&r);
+    CHECK(r.result.error == MU_SESSION_POLICY && !r.main.rounds);
+    CHECK(!r.result.main_dispatches && !r.result.summary_dispatches && !r.main.executes);
+
+    for (i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
+        mu_decision_memory_t memory = {.describe=sample_fact, .context=&r.main};
+        setup(&r, MU_MEMORY_NATIVE, 7, 7);
+        r.options.trigger_groups = 0;
+        r.config.host.kernel.max_steps = 13;
+        r.config.decision = r.main.lookup = &memory;
+        r.main.view = cases[i];
+        r.main.rounds = 0;
+        r.main_model.prepare = checkpoint_prepare;
+        r.config.measure = measure;
+        r.config.selected = selected_suffix;
+        r.config.selection_context = &r.main;
+        r.tools.execute = checkpoint_execute;
+        run(&r);
+        CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
+        CHECK(r.main.selected == r.result.main_dispatches);
+        CHECK(r.result.main_dispatches == (size_t)r.main.calls && r.main.commits == r.main.calls);
+        if (cases[i] == VIEW_COMPLETE) {
+            CHECK(r.result.main.finish == MU_COMPLETED && r.result.error == MU_SESSION_OK);
+            CHECK(r.main.rounds == 13 && r.main.calls == 7 && r.main.executes == 6);
+            CHECK(r.result.main.context_generation == 2 && is(r.records[19].data.decision.text, "7"));
+            CHECK(r.result.peak_request_bytes == 700);
+        } else if (cases[i] == VIEW_CANCEL_MEASURE) {
+            CHECK(!r.main.calls && r.result.main.has_finish && r.result.main.finish == MU_CANCELLED);
+        } else {
+            CHECK(r.result.error == MU_SESSION_RESOURCE && !r.result.main.context_generation);
+            CHECK(r.main.calls == (cases[i] == VIEW_BAD_MEASUREMENT ? 0 : cases[i] == VIEW_LAST_GROUP_TOO_LARGE ? 1 : 3));
+            CHECK(r.main.calls == r.main.executes);
+            CHECK(r.result.measurement.fit == (cases[i] == VIEW_LAST_GROUP_TOO_LARGE ? MU_MODEL_WINDOW :
+                                                cases[i] == VIEW_NO_FIT ? MU_MODEL_EXCEEDS : MU_MODEL_UNMEASURED));
+            if (cases[i] == VIEW_BAD_CANDIDATE) CHECK(r.main.rounds == 5);
+        }
+    }
+}
+
+static mu_model_measurement_t checkpoint_measure(void *state, const mu_model_input_t *input,
+    const mu_tool_spec_t *tools, size_t count, const mu_request_t *request)
+{
+    fixture_t *f = state;
+    size_t done = (size_t)f->calls;
+    size_t generation = done < 4 ? 0 : (done - 2) / 2;
+    CHECK(count == 1 && is(tools->name, "sample"));
+    CHECK(request->id == 1 + done * 2 && input->generation == generation);
+    CHECK(input->source_revision == 1 + 3 * done && input->first_record == 1 + 6 * generation);
+    CHECK(input->context->count == 1 + 3 * done - 6 * generation);
+    CHECK(!!input->summary.size == !!generation);
+    if (done == 3 && f->view == VIEW_BAD_ENCODING) return (mu_model_measurement_t){.fit = MU_MODEL_UNMEASURED};
+    if (done == 3 && f->view == VIEW_CANCEL_DESCRIBE) *f->cancel = 1;
+    return (mu_model_measurement_t){.fit = done == 3 || done == 5 ? MU_MODEL_EXCEEDS : MU_MODEL_FITS};
+}
+
+static void checkpoint(mu_memory_mode_t mode)
 {
     run_t r;
     size_t i;
     const view_case_t cases[] = {VIEW_COMPLETE, VIEW_NO_DISPATCH, VIEW_CANCEL_PREPARE, VIEW_VERSIONED_OK,
-                                 VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED};
+                                 VIEW_SOURCE_EMPTY, VIEW_SOURCE_DELETED, VIEW_BAD_ENCODING, VIEW_CANCEL_DESCRIBE};
     for (i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
         mu_decision_memory_t memory = {.describe = cases[i] == VIEW_VERSIONED_OK ? version_fact : sample_fact,
                                        .context = &r.main};
-        setup(&r, MU_MEMORY_CHECKPOINT, cases[i] == VIEW_NO_DISPATCH ? 4u : 7u, 7);
-        r.options.trigger_groups = 2; r.options.keep_groups = 1;
+        setup(&r, mode, cases[i] == VIEW_NO_DISPATCH ? 4u : 7u, 7);
+        r.options.trigger_groups = mode == MU_MEMORY_CAPACITY ? 0u : 2u;
+        r.options.keep_groups = 1;
+        if (mode == MU_MEMORY_CAPACITY) r.config.measure = checkpoint_measure;
         r.config.host.kernel.max_steps = 13;
         r.config.decision = r.main.lookup = &memory;
         r.main.view = cases[i];
@@ -767,7 +980,15 @@ static void checkpoint(void)
         r.tools.execute = checkpoint_execute;
         run(&r);
         CHECK(!memory.private_snapshot && !r.result.summary_dispatches);
-        if (cases[i] == VIEW_NO_DISPATCH)
+        if (cases[i] == VIEW_BAD_ENCODING || cases[i] == VIEW_CANCEL_DESCRIBE) {
+            CHECK(r.main.executes == 3 && r.main.calls == 3 && r.result.main_dispatches == 3);
+            CHECK(!r.result.main.context_generation && !r.main.discards);
+            if (cases[i] == VIEW_CANCEL_DESCRIBE)
+                CHECK(r.result.main.has_finish && r.result.main.finish == MU_CANCELLED);
+            else
+                CHECK(r.result.main.error == MU_HOST_ABORTED && r.result.error ==
+                    (mode == MU_MEMORY_CAPACITY ? MU_SESSION_RESOURCE : MU_SESSION_POLICY));
+        } else if (cases[i] == VIEW_NO_DISPATCH)
             CHECK(r.result.error == MU_SESSION_BUDGET && r.main.calls == 4 && r.main.executes == 4);
         else if (cases[i] == VIEW_CANCEL_PREPARE)
             CHECK(r.result.main.has_finish && r.result.main.finish == MU_CANCELLED &&
@@ -1189,6 +1410,58 @@ static int check_handoff(void *context, const char *json)
     return 0;
 }
 
+typedef struct { int runs, states, attempts; } admission_report_t;
+
+static int inspect_admission(void *context, const char *text)
+{
+    admission_report_t *report = context;
+    mu_json_t json = {0};
+    yyjson_val *row, *kind;
+    CHECK(mu_json_read(&json, text, strlen(text), 4096));
+    row = yyjson_doc_get_root(json.doc);
+    kind = yyjson_obj_get(row, "kind");
+    if (yyjson_equals_str(kind, "run")) {
+        ++report->runs;
+        CHECK(yyjson_get_sint(yyjson_obj_get(row, "finish")) == -1);
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "host_error")) == MU_HOST_BUDGET);
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "session_error")) == MU_SESSION_BUDGET);
+    } else if (yyjson_equals_str(kind, "attempt")) {
+        ++report->attempts;
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "request")) == (size_t)report->attempts);
+    } else if (yyjson_equals_str(kind, "task_state")) {
+        ++report->states;
+        CHECK(yyjson_get_uint(yyjson_obj_get(row, "charged")) == 1);
+    }
+    mu_json_close(&json);
+    return 0;
+}
+
+static void journaled_admission(void)
+{
+    char dir[] = MU_TEST_TMP "/mu-admit-XXXXXX", work[] = MU_TEST_TMP "/mu-admit-work-XXXXXX", path[128];
+    mu_store_t *store = NULL;
+    mu_host_journal_t journal;
+    mu_receipt_t receipt = {0};
+    mu_store_pending_t pending;
+    mu_record_t record;
+    unsigned char pool[32];
+    admission_report_t report = {0};
+    size_t id;
+    run_t r;
+    CHECK(mkdtemp(dir) && mkdtemp(work) && !mu_store_open(dir, work, 1, &store));
+    CHECK(!mu_store_fund(store, 0, 7, &receipt) && !mu_store_start(store, 0, "task", NULL, &journal, &id));
+    native_admission(&r, &journal, DECLINE_NEXT);
+    CHECK(!mu_store_finish(store, &r.result) && !mu_store_pending(store, &pending) && !pending.run);
+    CHECK(!receipt.uncertain && receipt.budget.charged == 1);
+    CHECK(!journal.read(journal.context, 3, 1, &record, pool, sizeof(pool)));
+    CHECK(record.kind == MU_RECORD_OBSERVATION && record.request_id == 2 && is(record.data.observation.output, "7"));
+    CHECK(!mu_store_visit(store, MU_STORE_INSPECT, 0, 0, inspect_admission, &report));
+    CHECK(report.runs == 1 && report.states == 1 && report.attempts == 2);
+    CHECK(!mu_store_close(store));
+    CHECK(snprintf(path, sizeof(path), "%s/memory.sqlite3", dir) > 0);
+    CHECK(!unlink(path) && !rmdir(dir) && !rmdir(work));
+}
+
 static void cold_summary(void)
 {
     char dir[] = MU_TEST_TMP "/mu-session-cold-XXXXXX", work[] = MU_TEST_TMP "/mu-session-work-XXXXXX", path[128];
@@ -1248,7 +1521,11 @@ int main(void)
     run_t r;
     size_t budget;
     int first, fault;
-    adaptive(); decision(); checkpoint(); inline_budget(); bounded_errors();
+    adaptive(); decision(); checkpoint(MU_MEMORY_CHECKPOINT); checkpoint(MU_MEMORY_CAPACITY);
+    native_session(); preserve_public_group(); inline_budget(); bounded_errors();
+    native_admission(&r, NULL, DECLINE_FIRST);
+    native_admission(&r, NULL, DECLINE_NEXT);
+    native_admission(&r, NULL, CANCEL_AFTER_OBSERVATION);
     event_budget(MU_MEMORY_DECISION);
     event_budget(MU_MEMORY_CHECKPOINT);
     recheck(NULL, &r, VIEW_COMPLETE, 1, "PASS", 5);
@@ -1265,7 +1542,7 @@ int main(void)
     rollback(NULL, &r, 512, 7, MU_SESSION_OK);
     rollback(NULL, &r, r.main.progress_bytes-1, 7, MU_SESSION_RESOURCE);
 #ifdef MU_WITH_STORE
-    cold_summary(); cold_window();
+    cold_summary(); cold_window(); journaled_admission();
     {
         char dir[] = MU_TEST_TMP "/mu-match-XXXXXX", work[] = MU_TEST_TMP "/mu-match-work-XXXXXX", path[128];
         mu_store_t *s = NULL;

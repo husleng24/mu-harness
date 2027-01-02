@@ -545,6 +545,30 @@ static void batch_edits(const char *root, const char *path)
     result(out, MU_ACTION_ERROR, 0, 0, "no_match");
     CHECK(!read_close_fault && !receipt.conflict_request);
     mu_receipt_reset_attempt(&receipt);
+    /* A missing leaf is distinct from a conflict in a readable file.
+     * Cleanup failure, unsafe targets and missing parents remain unresolved. */
+    CHECK(!unlink(path));
+    receipt.edit_attempt = 90;
+    result(mutate(&tools, state, "f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "target_missing");
+    CHECK(!mu_receipt_claims(&receipt));
+    receipt.edit_attempt = 91;
+    directory_close_fault = 1;
+    result(mutate(&tools, state, "f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "target_missing");
+    CHECK(!directory_close_fault && !mu_receipt_claims(&receipt));
+    result(mutate(&tools, state, "absent/f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "parent_directory");
+    CHECK(!mu_receipt_claims(&receipt));
+    CHECK(!symlink("absent", path));
+    result(mutate(&tools, state, "f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "target_type_or_permissions");
+    CHECK(!mu_receipt_claims(&receipt) && !unlink(path));
+    save(path, "old", 3);
+    CHECK(!chmod(path, 0400));
+    result(mutate(&tools, state, "f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "target_type_or_permissions");
+    contents(path, "old");
+    CHECK(!mu_receipt_claims(&receipt) && !unlink(path));
+    result(mutate(&tools, state, "f", "old", "new", 1), MU_ACTION_ERROR, 0, 0, "target_missing");
+    CHECK(receipt.missing_request == 91 && mu_receipt_claims(&receipt) == 1);
+    CHECK(access(path, F_OK) && errno == ENOENT && !temporaries(root));
+    mu_receipt_reset_attempt(&receipt);
     {
         char repeated[100], needle[70], output[32] = "unchanged";
         mu_text_edit_t edit = {needle,"replacement"};

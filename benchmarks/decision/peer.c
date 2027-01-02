@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* Local transport for the optional agent probe. Use the production run command,
  * protocol adapters and registered readers. No network or account lookup. */
 #include "check.h"
@@ -65,14 +66,15 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
                                 const char **error)
 {
     mu_provider_t *p = calloc(1, sizeof(*p));
-    CHECK(p && !strcmp(options->model, "local"));
+    CHECK(p && (!strcmp(options->model, "local") ||
+                (!strcmp(options->name, "deepseek") && !strcmp(options->model, "deepseek-flash"))));
     p->limit = options->requests;
 #ifdef MU_WITH_CHAT
     if (!strcmp(options->name, "deepseek")) {
         p->report.failure_code = mu_chat_failure_code;
-        p->chat = (mu_chat_config_t){options->model, options->instructions, options->max_tokens,
-                                    p, exchange, options->reasoning_effort};
-        *adapter = mu_chat_model(&p->chat);
+        p->chat = (mu_chat_config_t){options->model, options->instructions, options->max_tokens ? options->max_tokens : 4096u,
+                                    p, exchange, options->reasoning_effort, NULL};
+        *adapter = options->native ? mu_chat_native(&p->chat) : mu_chat_model(&p->chat);
     } else
 #endif
     {
@@ -87,12 +89,24 @@ mu_provider_t *mu_provider_open(const mu_provider_options_t *options, mu_model_a
 mu_provider_report_t mu_provider_report(const mu_provider_t *p) { return p->report; }
 void mu_provider_close(mu_provider_t *p) { free(p); }
 
+/* Match the CLI's sticky cancellation during a blocked model exchange or
+ * terminal approval. The fixtures also use SIGKILL to test crash recovery. */
+static volatile sig_atomic_t cancel;
+static void stop(int number)
+{
+    (void)number;
+    cancel = 1;
+}
+
 int main(int argc, char **argv)
 {
-    volatile sig_atomic_t cancel = 0;
+    struct sigaction action;
     char *args[18] = {"--model", "local", "--workspace", NULL, "--allow-read", "--activity",
         "--requests", "7", "--steps", "16"};
     int n = 10;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = stop;
+    CHECK(!sigemptyset(&action.sa_mask) && !sigaction(SIGTERM, &action, NULL));
     /* Long runs exercise the real one-shot option parser, including the
      * explicit step budget and optional journal. Only transport is fake. */
     if (argc > 1 && !strcmp(argv[1], "run")) return mu_run_command(argc-2, argv+2, &cancel);

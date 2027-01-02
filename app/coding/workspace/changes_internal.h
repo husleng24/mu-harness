@@ -5,7 +5,7 @@
 
 /* Charge both the baseline and all live comparison inputs. Reserve before
  * file replacement, including when an old tip must remain on abort. */
-#define PATHS 64u
+#define PATHS MU_CHANGE_PATHS
 #define CHECKS 16u
 #define BYTE_LIMIT (8u * 1024u * 1024u)
 typedef struct { char *data; size_t size; } image_t;

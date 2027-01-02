@@ -111,7 +111,9 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 ### read_evidence
 
-单任务 CLI 在 Decision 和 Checkpoint 模式下提供该只读工具。传入当前 `mu_decision` 的 `source_revision` 和一条列出的 `record`，取回那次观察的原始输出。它不读取当前文件，也不重做此前的操作。回查仍经 Host 校验和授权，成功不改变旧操作的结果。每个请求只使用自己的绑定，Checkpoint 在两次重建之间可将同一份历史快照绑定到新请求。其他模式和多轮工作台不注册该工具。详见[证据寿命](memory.md#122-证据寿命与边界)和[分段追加](memory.md#13-checkpoint-分段保留原生交互)。
+单任务 CLI 在 Decision、Checkpoint、Capacity 和 Native 模式下注册该只读工具。首次生成 `mu_decision` 时才向模型展示。传入当前快照的 `source_revision` 和其中列出的观察记录号 `record`，可取回那次观察的原始输出。Native 也可使用 `prior_records` 中列出的旧记录号。回查仍经 Host 校验和授权。成功仅表示取回了历史输出，不改变旧操作的结果，不读取当前文件，也不重做此前的操作。
+
+每个请求只使用自己的绑定。Checkpoint、[Capacity](memory-usage.md#按请求容量重建) 和 Native 在两次重建之间可以沿用同一份索引。较新的观察可能已经改变文件状态，换代后须使用新索引的修订号和记录号。其他模式和多轮工作台不注册该工具。详见[证据寿命](memory.md#122-证据寿命与边界)和[分段追加](memory.md#13-checkpoint-分段保留原生交互)。
 
 ### read_file
 
@@ -190,7 +192,14 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 每次指定一个文件和 1 至 8 处替换。所有 `old_text` 都在同一份原文中定位。旧串不能为空，且必须恰好出现一次，重叠出现也计数。例如 `aaa` 中的 `aa` 出现两次。各项的原文区间可以相邻，不能重叠。模型给出的顺序不影响结果。空的新串表示删除。工具按最终长度验容量，在内存中一起重建，只申请一次批准，最多替换一次文件。
 
-缺失、重复或区间相交分别返回 `no_match`、`multiple_matches`、`overlapping_edits`，`edit_index` 按提案的原始顺序从 1 开始计数。遇到匹配冲突时整个文件保持原样。没有自动模糊匹配或整文件重写。两个独立调用即使在同一模型批次内也可能只生效一个，多个文件之间没有事务。
+编辑要求目标文件已经存在。根据执行阶段区分两种写入前失败。
+
+| 阶段 | 错误和可核对的事实 |
+|---|---|
+| 检查目标 | 打开父目录后，执行器确认末项不存在，返回 `target_missing`。没有创建文件，也没有进入匹配阶段，因此没有 `edit_index`。父目录打不开、目标为符号链接或权限不满足时不能得出这个结论 |
+| 匹配原文 | 在同一份文件中找不到旧串、找到多处或区间相交，分别返回 `no_match`、`multiple_matches`、`overlapping_edits`。`edit_index` 按提案原始顺序从 1 开始计数。整个文件保持原样 |
+
+只有文件适配器在清理完毕后为本次编辑提供对应回执，且同一请求的失败观察已匹配并发布，[Store](memory.md#91-执行顺序) 才能将这次尝试记作 `missing` 或 `conflict`。无 Store 的 Native 任务在本次运行内核对相同回执。两种结果仍是失败，新提议须另行授权。单看错误文字或 `applied=false` 无法解除未决状态。工具不会自动切换到模糊匹配或整文件重写。两个独立调用即使在同一模型批次内也可能只生效一个，多个文件之间没有事务。
 
 匹配的是连续字节。要区分 `quota=1` 和 `quota=10`，可以连同行尾一起匹配。计算依赖邻行时，可把邻行也放入 `old_text` 并在 `new_text` 中原样保留。这样会同时约束中间的文字。即使把全部旧文件作为片段，也不能证明它仍是文件全文或生效区段。追加一条优先规则或把旧配置移入存档后，仍可能恰好匹配一次。涉及这类条件时，应核对当前有效范围，检查实际编辑结果并重新验证。见[匹配范围对照](tool-delivery-research.md#精确匹配覆盖的文字越多效果越好吗)。
 
@@ -219,6 +228,16 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 
 `applied=true` 后的同步、关闭或取消错误仍须处理。`applied=null` 时不自动重试，须先核验实际文件。工具不会回滚已经发生的替换。
 
+### Native 版本证据
+
+普通单任务选择 `--memory native` 时，工具在原有观察中附加 SHA-256 摘要。Capacity 只改变重建时机，不启用这些字段。选择 Native 不会自动启用持久 Store 或文件快照。
+
+- `read_file` 的 `range_sha256` 覆盖实际返回的原始字节，范围由 `offset` 和 `bytes` 确定。它不覆盖预读的额外字节、目录规则或文件其余部分。
+- `write_file` 和 `apply_edits` 准备好替换内容时，`change.before_sha256` 和 `change.after_sha256` 分别覆盖完整原文件和完整拟写入内容。新建时前者为 `null`。即使预览已截断，摘要仍覆盖完整内容。只有 `applied=true` 表示替换发生了。
+- 通过 `--store` 和 `--handoff` 接续时，按路径核对主会话历次 Run 最后一次已发布且实际替换的文件，保留原 Run 号和动作请求号。拒绝、匹配失败和无需替换都不会覆盖它。按工作区读取规则重新检查后，`file_version.current_bytes` 为 `match`、`changed`、`missing` 或 `unknown`。旧观察缺少摘要或无法完整读取时为 `unknown`。交接只附核对结果，不附这次重读的正文。跨 Run 的不同路径超过[当前上限](../app/coding/workspace/changes.h) 64 个时，在推理前停止。
+
+字节匹配只说明核对当时的内容相同。脚本或外部程序的任意写入没有完整版本记录，`check_snapshot` 只对应指定文件与 `after_request`。交接中的 `verification` 保持 `unknown`。这些证据不授予覆盖权限，也不证明项目通过验收。
+
 ### bash
 
 以下是普通执行语义；选择[受限候选区](#受限候选区与交付)时，工作目录、程序和资源范围进一步收窄。只有显式选择 [Linux 仓库运行时](repository-runtime.md#接入方式)才允许 `cwd="."` 的 `bash` 另带 `evidence`，同次授权必须覆盖准确的来源和区间。普通及单输出动作不接受该字段。
@@ -242,6 +261,12 @@ mu run --provider "$MU_PROVIDER" --model "$MU_MODEL" \
 - 回收失败保留实例；Host 失败且不恢复执行，调用方须保留配置并显式关闭。CLI 最多再尝试一次清理，不因此重放命令。
 
 正常结果包含 `started`（Linux 已 fork 或 Darwin 已创建子进程）、`launch_errno`、直接子进程的 `exit_code`／`signal`、超时／取消、输出／截断／不完整标志及 `error`。启动失败、非零退出或信号退出形成 ERROR 观察；早期参数、取消或结果内存失败可能是有界纯文本诊断。退出 0 仍不是用户任务成功证明。
+
+Native 单任务启用执行时，初始任务中的 `bash_limits.timeout_ms` 来自执行器的毫秒期限，`bash_limits.on_timeout` 说明超时对后续操作的影响。结构化 Bash 结果中的 `verification_scope=command_only` 只描述本次命令。
+
+**普通前台 Bash 正常非零退出也可能已经修改文件。** 收到退出码并排空两路输出仍不足以结清该次效果。使用 Store 时，未决效果会阻止后续写入和执行。无 Store 的 Native 任务也会在本次运行内阻止这些动作，仍可申请只读核对，退出后无法跨进程维持阻断。Native 任务带未决效果结束时，即使模型给出最终回答，CLI 也报告失败。
+
+[隔离检查](check-supervisor.md)和[仓库执行](repository-runtime.md)有各自的执行回执。Native 仓库中的 `bash` 可选布尔参数 `test`，只标记自测意图。`repository_settled=true` 表示受信环境确认了执行边界与清理，失败仍可能留下文件改动。配置了受信采样器时，结构化的 `bash`、`write_file` 和 `apply_edits` 结果另带 `workspace`，记录本次请求、修订、版本及操作前后是否一致。版本不可用时保留未知和错误原因。回查旧观察不会重新采样。
 
 通过参数校验后，如果打开工作目录时确认路径不存在、非目录、指向符号链接、名称过长或访问被拒绝，`error` 为 `cwd_unavailable`。此时 `started=false`、`launch_errno=0`，不会退回工作区根目录执行。描述符耗尽或管道创建失败等准备错误保留 `process_setup`，关闭失败仍报告相应的 `_close` 错误。修改目录后的新提议仍须校验和授权。
 

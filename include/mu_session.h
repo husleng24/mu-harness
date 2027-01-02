@@ -27,7 +27,14 @@ typedef struct {
     size_t summary_bytes;       /**< Derived view limit in bytes, including provenance. */
     size_t summary_input_bytes; /**< Maximum auxiliary USER input or restored cold payload bytes. */
     size_t json_workspace_bytes; /**< Fixed encoding pool including any decision reference copies. */
-    mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION or CHECKPOINT. Otherwise NULL. */
+    mu_decision_memory_t *decision; /**< Exclusive descriptor for DECISION, CHECKPOINT, CAPACITY or NATIVE. Otherwise NULL. */
+    mu_model_measure_fn measure; /**< Optional pre-dispatch measurement paired with the main adapter and decision descriptor. */
+    /** Optional notification after final view selection and before dispatch.
+     * No reentry or I/O. first_model is the first visible decision ID or
+     * SIZE_MAX for an empty suffix. A nonzero full_prefix means all prior
+     * observations remain available in raw form. No delivery is implied. */
+    void (*selected)(void *context, size_t first_model, int full_prefix);
+    void *selection_context; /**< Borrowed for selected. */
 } mu_session_config_t;
 
 /** Session outcome. Main history borrows caller storage. Auxiliary history is
@@ -44,11 +51,13 @@ typedef struct {
     mu_finish_reason_t summary_finish; /**< Meaningful only when summary_has_finish is nonzero. */
     mu_host_error_t summary_error;  /**< Last auxiliary Host error, if any. */
     void *unclosed_summary;        /**< Native auxiliary model owner on close failure. */
-    /** Byte length of the final mandatory DECISION or CHECKPOINT index if
+    /** Byte length of the mandatory evidence index if
      * successfully encoded but too large for summary_bytes (MU_SESSION_RESOURCE).
      * Zero on success, optional detail omission and all other failures.
      * Recompile users of earlier result layouts. */
     size_t rejected_index_bytes;
+    mu_model_measurement_t measurement; /**< Last measured request, including a rejected candidate. */
+    size_t peak_request_bytes; /**< Largest selected Native request before dispatch. */
 } mu_session_result_t;
 
 /** @brief Construct the built-in planner with bounded JSON evidence validation.
@@ -85,7 +94,7 @@ const char *mu_session_summary_instructions(void);
  * original observations, with an unmodified suffix of at least one group.
  * mu_decision evidence is untrusted data. Record references are scoped to the
  * originating model request. The workspace remains live through its tool batch.
- * In an otherwise oversized DECISION or CHECKPOINT index, an event may
+ * In an otherwise oversized evidence index, an event may
  * replace its key with key_from_record. Read only the key from that earlier
  * same-tool event in this summary. The earlier key is always explicit.
  * Status, detail and observation lookup still belong to each event's own record.
@@ -99,6 +108,21 @@ const char *mu_session_summary_instructions(void);
  * append new turns to this generation. The summary and its source_revision
  * stay fixed until replacement. Each model request gets its own lookup scope
  * for exactly that snapshot. No current-state query is available.
+ *
+ * CAPACITY requires measure paired with the main adapter and the same
+ * decision descriptor and budgets as CHECKPOINT. An enabled measurement
+ * runs before planning and costs no dispatch. Encoding errors stop with
+ * MU_SESSION_RESOURCE. Only the selected view is prepared, once. A rebuilt
+ * request can still exceed the adapter's limit. Zero-initialize configuration
+ * and recompile users of the earlier layout and callback signatures.
+ *
+ * NATIVE requires the same descriptor and limits, with the main adapter's
+ * measure callback. Missing decision descriptors fail with MU_SESSION_POLICY
+ * before measurement. Measure the active request once. On excess, first
+ * rebuild with its entire active public suffix, then remove whole groups
+ * while keeping at least the last one. The first fitting view is selected.
+ * Failure to measure or fit stops with MU_SESSION_RESOURCE and no dispatch.
+ * No auxiliary work. Only successful committed decisions activate a rebuild.
  *
  * Internally allocates bounded control/view storage, two summary_bytes buffers,
  * json_workspace_bytes for prefix encoding when needed, and for a model summary

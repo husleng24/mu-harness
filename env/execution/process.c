@@ -250,7 +250,7 @@ static int drain(int *fd, mu_stream_t *capture, mu_process_t *process, int strea
     ssize_t count = read(*fd, buffer, sizeof(buffer));
     if (count < 0 && errno == EIO && process->pty) count = 0;
     if (count < 0) return errno == EINTR || errno == EAGAIN ? 0 : 1;
-    if (count == 0) { (void)release(fd); return 0; }
+    if (count == 0) return release(fd);
     return mu_process_capture(capture, process, stream, buffer, (size_t)count);
 }
 int mu_process_capture(mu_stream_t *capture, mu_process_t *process, int stream,
@@ -320,6 +320,8 @@ int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *canc
     now = mu_posix_now_ms();
     if (now > UINT64_MAX - process->timeout_ms - TERM_GRACE_MS - CLEANUP_MS) goto done;
     deadline = now + process->timeout_ms;
+    if (env->work_deadline_ms && *env->work_deadline_ms < deadline)
+        deadline = *env->work_deadline_ms;
     result->setup = 1;
     error = "process_setup";
     if (sigaction(SIGCHLD, NULL, &disposition) != 0 || disposition.sa_handler == SIG_IGN ||
@@ -409,6 +411,8 @@ int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *canc
         watch[0] = (struct pollfd){stdout_pipe[0], POLLIN, 0};
         watch[1] = (struct pollfd){stderr_pipe[0], POLLIN, 0};
         watch[2] = (struct pollfd){report_pipe[0], POLLIN, 0};
+        if (!stopping && env->work_deadline_ms && deadline - now < (uint64_t)wait_ms)
+            wait_ms = (int)(deadline - now);
         if (poll(watch, 3, wait_ms) < 0 && errno != EINTR) { error = "poll"; break; }
         /* At most one bounded read per stream per iteration: a flooding writer
          * cannot starve the other stream or cancellation/deadline checks. */
@@ -435,7 +439,7 @@ int mu_process_run(mu_env_t *env, mu_command_t *command, const mu_cancel_t *canc
     cleanup_failed = reap_until(process, cleanup_deadline, &status);
     if (launch_errno != 0) error = "launch";
     else if (cancelled) error = "cancelled";
-    else if (timed_out) error = "timeout";
+    else if (timed_out && !error) error = "timeout";
     else if (incomplete && error == NULL) error = "incomplete_output";
     else if (status >= 0 && (!WIFEXITED(status) || WEXITSTATUS(status) != 0) && error == NULL) error = "process_exit";
 done:
